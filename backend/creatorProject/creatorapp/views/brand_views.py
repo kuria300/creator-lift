@@ -53,10 +53,17 @@ class BrandDashView(APIView):
             creators_queryset = Profiles.objects.exclude(id=profile.id).filter(usersdata__role='creator').annotate(matching_tags=Count('specialities', filter=Q(specialities__speciality_id__in=brand_tags), distinct=True)).prefetch_related('specialities__speciality').order_by('-matching_tags', '-created_at')
             reqs=list(creators_queryset[:4])
 
+            # real totals for the welcome line; the lists above are capped so their length is not the count
+            summary = {
+                'matches': creators_queryset.filter(matching_tags__gt=0).count(),
+                'pending_proposals': proposals_queryset.filter(status='pending').count(),
+            }
+
 
             #serialization    
             return Response({
                 'stats': deal_stats,
+                'summary': summary,
                 'works': RequestsBrandSerializer(works, many=True).data,
                 'offers': ProposalsBrandSerializer(offers, many=True).data,
                 'requests': ProfileBrandSerializer(reqs, many=True, context={'total_brand_tags': total_brand_count }).data

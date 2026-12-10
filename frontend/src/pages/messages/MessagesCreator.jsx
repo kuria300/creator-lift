@@ -426,7 +426,7 @@ useEffect(() => {
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto px-6 py-6 space-y-4 bg-gray-100/30">
+              <div className="flex-1 overflow-y-auto px-6 py-6 space-y-4 bg-gray-200/60">
                 {loadingMessages && (
                   <p className="text-center text-sm text-gray-500 animate-pulse">Loading messages...</p>
                 )}

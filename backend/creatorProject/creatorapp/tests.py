@@ -282,6 +282,33 @@ class StartConversationRepointTests(BrandTestData):
         self.assertEqual(conv.deal, deal)
 
 
+class DashboardSummaryTests(BrandTestData):
+    """ welcome-line counts: matches share a speciality, pending counts only pending proposals """
+
+    def setUp(self):
+        super().setUp()
+        # creator shares Tech with the brand; a second creator shares nothing
+        ProfileSpeciality.objects.create(profile=self.creator_profile, speciality=self.tech)
+        loner = customUsersData.objects.create_user('loner@test.com', 'creator', username='Loner')
+        Profiles.objects.create(usersdata=loner)
+        Proposals.objects.create(request=self.open_request, creator=self.creator_profile, delivery_days=3, proposed_price=Decimal('500.00'))
+        second = Requests.objects.get(title='Second video')
+        Proposals.objects.create(request=second, creator=self.creator_profile, delivery_days=3, proposed_price=Decimal('500.00'), status='rejected')
+
+    def test_brand_summary(self):
+        self.login(self.brand)
+        res = self.client.get('/api/dashboard/brand')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data['summary'], {'matches': 1, 'pending_proposals': 1})
+
+    def test_creator_summary(self):
+        self.login(self.creator)
+        res = self.client.get('/api/dashboard/creator')
+        self.assertEqual(res.status_code, 200)
+        # two open requests from a brand that shares Tech; the closed one is excluded
+        self.assertEqual(res.data['summary'], {'matches': 2, 'pending_proposals': 1})
+
+
 class BrandDashViewProposalsTests(BrandTestData):
 
     def test_dashboard_lists_proposals_received_on_brand_requests(self):

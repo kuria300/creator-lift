@@ -4,7 +4,7 @@ import { useAuth } from '../../context/context'
 import { ShoppingBag, Clock, Briefcase, DollarSign, ChevronRight, LoaderCircle} from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { fetchBrandDashboard } from '../../services/brands/BrandDashboard'
-import { formatKES } from '../../utilities/format'
+import { formatKES, welcomeSummary } from '../../utilities/format'
 import { useNavigate } from 'react-router-dom'
 import { startConversation } from '../../services/Sockets/AcceptMessages'
 import { toast } from 'react-toastify'
@@ -82,7 +82,7 @@ fetchDash()
       </div>
   )
 
-const { works, offers, requests, stats} = brandDash ?? {}
+const { works, offers, requests, stats, summary } = brandDash ?? {}
 
  const visibleProposals = filter === 'all' ? offers: offers.filter((proposal)=> proposal.status === filter)
 
@@ -111,7 +111,7 @@ const statsCards = [
                         Welcome back, {user.username || user.data.username}
                     </h1>
                     <p className="text-gray-500 mt-1">
-                        Three new matches and one proposal awaiting your reply.
+                        {welcomeSummary(summary, 'brand')}
                     </p>
                 </div>
             </div>

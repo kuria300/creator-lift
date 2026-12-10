@@ -4,6 +4,7 @@ import { useAuth } from '../../context/context'
 import { ShoppingBag, Clock, Briefcase, DollarSign, ChevronRight, LoaderCircle} from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { fetchCreatorDashboard } from '../../services/CreatorDashboard'
+import { welcomeSummary } from '../../utilities/format'
 
 const DashboardCreator = () => {
   const {user , loading}= useAuth()
@@ -40,7 +41,7 @@ const DashboardCreator = () => {
       </div>
   )
 
-  const { works, offers, requests } = dashData ?? []
+  const { works, offers, requests, summary } = dashData ?? []
 
   return (
       <>
@@ -54,7 +55,7 @@ const DashboardCreator = () => {
               Welcome back, {user.username || user.data.username}
             </h1>
             <p className="text-gray-500 mt-1">
-              Three new matches and one proposal awaiting your reply.
+              {welcomeSummary(summary, 'creator')}
             </p>
           </div>
         </section>

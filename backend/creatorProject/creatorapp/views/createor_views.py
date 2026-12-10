@@ -6,7 +6,7 @@ from django.conf import settings
 from ..serializer import CreateOfferSerializer, BrandSerializer, Userserializer, CreatorWorkSerializer, OfferSerializer, RequestSerializer, DealSerializer, CreatorOfferSerializer, ProfileCreatorSerializer, PasswordChangeSerializer
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from creatorapp.authentication.authentication import JWTAuthentication
-from ..models import CreatorsWorks, Offers, OfferTagJoin, Requests, Profiles, Deals, customUsersData, ProfileSpeciality as PS, Speciality
+from ..models import CreatorsWorks, Offers, OfferTagJoin, Requests, Profiles, Deals, customUsersData, ProfileSpeciality as PS, Speciality, Proposals
 from ..permissions import IsCreator
 from ..utils import get_or_create_tags
 from django.db import transaction
@@ -34,12 +34,21 @@ class creatorDashView(APIView):
             reqs_queryset = Requests.objects.filter(status ='open').select_related('brand').prefetch_related('tags__tag').order_by('-created_at')
             reqs=list(reqs_queryset[:4])
 
+            # matches = open requests from brands sharing a speciality with this creator (same rule as match_percent)
+            # pending = this creator's proposals still waiting on the brand's answer
+            creator_tags = profile.specialities.values_list('speciality_id', flat=True)
+            summary = {
+                'matches': reqs_queryset.filter(brand__profile__specialities__speciality_id__in=creator_tags).distinct().count(),
+                'pending_proposals': Proposals.objects.filter(creator=profile, status='pending').count(),
+            }
+
 
             #serialization    
             return Response({
                 'works': CreatorWorkSerializer(works, many=True).data,
                 'offers': OfferSerializer(offers, many=True).data,
-                'requests': RequestSerializer(reqs, many=True).data
+                'requests': RequestSerializer(reqs, many=True).data,
+                'summary': summary,
             })
 
         except Profiles.DoesNotExist:
