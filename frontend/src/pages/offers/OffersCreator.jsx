@@ -3,6 +3,7 @@ import { useAuth } from '../../context/context'
 import { useState } from 'react'
 import { Plus, Search ,  Clock, ChevronRight, LoaderCircle} from 'lucide-react'
 import { AllCreatorOffers, CreatorOffers } from '../../services/CreatorOffers'
+import NewOfferModal from '../../components/ui/NewOfferModal'
 
 
 const tabs = ["Browse Offers", "My Offers"];
@@ -17,6 +18,13 @@ const OffersBrand = () => {
   const [allOffers, setAllOffers]= useState([])
   const [myOffers, setMyOffers]= useState([])
   const [offerLoading, setOfferLoading]=useState(true)
+  const [showNewOffer, setShowNewOffer]=useState(false)
+
+  // a new offer is active, so it belongs in both lists right away (no refetch needed)
+  const handleOfferCreated = (offer) => {
+    setMyOffers((prev) => [offer, ...prev])
+    setAllOffers((prev) => [offer, ...prev])
+  }
 
   useEffect(()=>{
     if(!user) return
@@ -55,7 +63,7 @@ const OffersBrand = () => {
   }, [active, user])  // re-runs when tab switches to My Offers
   
 const currentOffers = active === 'My Offers' ? myOffers : allOffers
-const chooseOffers = currentOffers.filter((offer)=> offer.content_type === check || check === 'All')
+const chooseOffers = currentOffers.filter((offer)=> check === 'All' || offer.content_type?.toLowerCase() === check.toLowerCase())
 
 if (loading || offerLoading) return (
     <div className="flex items-center justify-center min-h-screen">
@@ -79,7 +87,7 @@ if (loading || offerLoading) return (
          </div>
 
          <div className="flex sm:mt-4">
-           <button className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white text-sm font-semibold rounded-xl hover:bg-gray-800 transition">
+           <button onClick={() => setShowNewOffer(true)} className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white text-sm font-semibold rounded-xl hover:bg-gray-800 transition">
              <Plus className="w-4 h-4" />
              New Offer
            </button>
@@ -204,6 +212,7 @@ if (loading || offerLoading) return (
           )}
         </div>
         </section>
+      <NewOfferModal open={showNewOffer} onClose={() => setShowNewOffer(false)} onCreated={handleOfferCreated} />
     </>
   )
 }

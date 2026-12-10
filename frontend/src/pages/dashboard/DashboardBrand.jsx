@@ -7,7 +7,7 @@ import { fetchBrandDashboard } from '../../services/brands/BrandDashboard'
 import { formatKES } from '../../utilities/format'
 import { useNavigate } from 'react-router-dom'
 import { startConversation } from '../../services/Sockets/AcceptMessages'
-import { toast } from 'sonner'
+import { toast } from 'react-toastify'
 
 
 const colorStyles = {
@@ -117,7 +117,7 @@ const statsCards = [
             </div>
                 <div className='flex gap-4 ml-auto'>
                     <Link
-                        to='/messages'
+                        to='/message'
                         className='flex items-center gap-2 px-4 py-2.5 bg-white text-gray-700 border border-gray-200 text-sm rounded-xl hover:bg-gray-100 transition-all'
                         >
                         <MessageSquare size={12}/>

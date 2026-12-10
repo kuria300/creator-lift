@@ -24,7 +24,5 @@ class MeView(APIView):
 
     def get(self, request):
         serializer = Userserializer(request.user)
-        data=serializer.data
-        data['avatar_url'] = getattr(request.user.profile, 'avatar_url', None)
-        return Response(data, status=200)
+        return Response(serializer.data, status=200)
 

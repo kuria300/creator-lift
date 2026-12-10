@@ -3,7 +3,7 @@ import { useState } from "react";
 import {useForm} from 'react-hook-form'
 import { PasswordSchema } from "../../utilities/PassSchema";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { toast } from "react-toastify";
+import { toast } from "react-toastify"
 import { ProfileUpdatePaasword } from "../../services/CreatorDashboard";
 
 

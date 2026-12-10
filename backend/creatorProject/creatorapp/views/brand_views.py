@@ -3,12 +3,15 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.conf import settings
-from ..serializer import CreatorListSerializers, DealBrandSerializer, OffersBrandSerializer, RequestsBrandSerializer, ProposalsBrandSerializer, ProfileBrandSerializer
+from ..serializer import CreateRequestSerializer, BrandSerializer, RequestSerializer, CreatorListSerializers, DealBrandSerializer, OffersBrandSerializer, RequestsBrandSerializer, ProposalsBrandSerializer, ProfileBrandSerializer
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from creatorapp.authentication.authentication import JWTAuthentication
-from ..models import CreatorsWorks, Offers, Requests, Profiles, Deals, customUsersData, ProfileSpeciality as PS, Speciality, Proposals
+from ..models import CreatorsWorks, Offers, Requests, RequestTags, Profiles, Deals, customUsersData, ProfileSpeciality as PS, Speciality, Proposals
+from ..permissions import IsBrand
+from ..utils import get_or_create_tags
+from django.db import transaction
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Q, Sum, Avg
 
 User= get_user_model()
 authentication= JWTAuthentication()
@@ -43,7 +46,8 @@ class BrandDashView(APIView):
             ).order_by('-created_at')
             works = list(requests_queryset[:5])
 
-            proposals_queryset = Proposals.objects.filter(creator=profile).select_related('request', 'creator').prefetch_related('request__tags__tag').order_by('-created_at')
+            # proposals the brand received = proposals on the brand's own requests
+            proposals_queryset = Proposals.objects.filter(request__brand=request.user).select_related('request', 'creator__usersdata').prefetch_related('request__tags__tag').order_by('-created_at')
             offers=list(proposals_queryset[:4])
 
             creators_queryset = Profiles.objects.exclude(id=profile.id).filter(usersdata__role='creator').annotate(matching_tags=Count('specialities', filter=Q(specialities__speciality_id__in=brand_tags), distinct=True)).prefetch_related('specialities__speciality').order_by('-matching_tags', '-created_at')
@@ -118,3 +122,76 @@ class CreatorBrandView(APIView):
             return Response({'creators': serializer.data}, status=status.HTTP_200_OK)
         except customUsersData.DoesNotExist:
             return Response({'error':'creatos not found'}, status=404)
+
+
+class BrandDetailView(APIView):
+    def get(self, request, id):
+        try:
+            # id is the brand's user id (same id /api/brands sends to the cards)
+            # profile__isnull=False so a brand without a profile is a 404 instead of crashing the serializer
+            brand = customUsersData.objects.filter(role='brand', profile__isnull=False).select_related('profile').prefetch_related('profile__specialities__speciality').annotate(
+                active_deals=Count('deals', filter=Q(deals__status='active'))
+            ).get(id=id)
+
+            deal_stats = Deals.objects.filter(brand=brand).aggregate(
+                total_deals=Count('id'),
+                completed_deals=Count('id', filter=Q(status='completed')),
+            )
+
+            open_requests = Requests.objects.filter(brand=brand, status='open').select_related('brand').prefetch_related('tags__tag').order_by('-created_at')
+
+            request_stats = open_requests.aggregate(open_requests=Count('id'), avg_budget=Avg('amount'))
+            deal_stats.update(request_stats)
+            deal_stats['avg_budget'] = deal_stats['avg_budget'] if deal_stats['avg_budget'] is not None else 0
+
+            # match score = share of the brand's specialities the viewing creator also has (same formula as ProfileBrandSerializer.match_percent)
+            match_percent = None
+            if request.user.role == 'creator':
+                brand_tags = {ps.speciality_id for ps in brand.profile.specialities.all()}
+                creator_tags = set(PS.objects.filter(profile__usersdata=request.user).values_list('speciality_id', flat=True))
+                match_percent = round(len(brand_tags & creator_tags) / len(brand_tags) * 100) if brand_tags else 0
+
+            # requests the logged in creator already proposed on, so the page can show "Proposed" instead of the button
+            proposed_request_ids = Proposals.objects.filter(creator__usersdata=request.user, request__brand=brand).values_list('request_id', flat=True)
+
+            return Response({
+                'brand': BrandSerializer(brand).data,
+                'stats': deal_stats,
+                'requests': RequestSerializer(open_requests, many=True).data,
+                'proposed_request_ids': list(proposed_request_ids),
+                'match_percent': match_percent,
+            }, status=200)
+
+        except customUsersData.DoesNotExist:
+            return Response({'error': 'Brand not found'}, status=404)
+        except Exception as e:
+            return Response({'error': str(e)}, status=400)
+
+
+class BrandRequestView(APIView):
+    """ a brand posts a new request (brief) that creators can send proposals on """
+    permission_classes = [IsBrand]
+
+    def post(self, request):
+        serializer = CreateRequestSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({'error': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+
+        # request + its tags are saved together or not at all
+        with transaction.atomic():
+            brand_request = Requests.objects.create(
+                brand=request.user,
+                title=data['title'],
+                description=data.get('description') or None,
+                amount=data['amount'],
+                platform=data.get('platform') or None,
+                deadline=data.get('deadline'),
+                content_type=data.get('content_type') or None,
+            )
+            RequestTags.objects.bulk_create([RequestTags(request=brand_request, tag=tag) for tag in get_or_create_tags(data.get('tags', []))])
+
+        # same shape as the dashboard's request list (RequestsBrandSerializer needs num_proposals annotated)
+        brand_request = Requests.objects.annotate(num_proposals=Count('proposals')).prefetch_related('tags__tag').get(pk=brand_request.pk)
+        return Response({'request': RequestsBrandSerializer(brand_request).data}, status=status.HTTP_201_CREATED)

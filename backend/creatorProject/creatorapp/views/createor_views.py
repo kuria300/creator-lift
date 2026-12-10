@@ -3,10 +3,13 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.conf import settings
-from ..serializer import BrandSerializer, Userserializer, CreatorWorkSerializer, OfferSerializer, RequestSerializer, DealSerializer, CreatorOfferSerializer, ProfileCreatorSerializer, PasswordChangeSerializer
+from ..serializer import CreateOfferSerializer, BrandSerializer, Userserializer, CreatorWorkSerializer, OfferSerializer, RequestSerializer, DealSerializer, CreatorOfferSerializer, ProfileCreatorSerializer, PasswordChangeSerializer
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from creatorapp.authentication.authentication import JWTAuthentication
-from ..models import CreatorsWorks, Offers, Requests, Profiles, Deals, customUsersData, ProfileSpeciality as PS, Speciality
+from ..models import CreatorsWorks, Offers, OfferTagJoin, Requests, Profiles, Deals, customUsersData, ProfileSpeciality as PS, Speciality
+from ..permissions import IsCreator
+from ..utils import get_or_create_tags
+from django.db import transaction
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Q
 
@@ -60,6 +63,41 @@ class CreatorDealView(APIView):
             return Response({'error': str(e)}, status=400)
         
 class CreatorOfferView(APIView):
+    def get_permissions(self):
+        # listing stays open to any logged in user (as before), only creators can create offers
+        if self.request.method == 'POST':
+            return [IsCreator()]
+        return super().get_permissions()
+
+    def post(self, request):
+        serializer = CreateOfferSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({'error': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            profile = Profiles.objects.get(usersdata=request.user)
+        except Profiles.DoesNotExist:
+            return Response({'error': 'Profile not found'}, status=404)
+
+        data = serializer.validated_data
+
+        # offer + its tags are saved together or not at all
+        with transaction.atomic():
+            offer = Offers.objects.create(
+                creator=profile,
+                title=data['title'],
+                description=data.get('description') or None,
+                amount=data['amount'],
+                delivery_days=data['delivery_days'],
+                content_type=data['content_type'],
+                image_url=data.get('image_url') or None,
+            )
+            OfferTagJoin.objects.bulk_create([OfferTagJoin(offer=offer, tag=tag) for tag in get_or_create_tags(data.get('tags', []))])
+
+        # re-read with the same relations the list uses so the response matches a list item
+        offer = Offers.objects.select_related('creator__usersdata').prefetch_related('tags__tag').get(pk=offer.pk)
+        return Response({'offer': CreatorOfferSerializer(offer).data}, status=status.HTTP_201_CREATED)
+
     def get(self, request):
         try:
             profile= Profiles.objects.get(usersdata=request.user)

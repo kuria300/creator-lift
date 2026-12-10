@@ -6,7 +6,7 @@ import { dummyCreators } from "../../components/data/Creators"
 import { useAuth } from "../../context/context";
 import { fetchCreators } from "../../services/brands/BrandDashboard";
 import { startConversation } from "../../services/Sockets/AcceptMessages";
-import { toast } from "react-toastify";
+import { toast } from "react-toastify"
 
 const PAGE_SIZE = 9
 const check_btn = [

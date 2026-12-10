@@ -6,7 +6,7 @@ from rest_framework import authentication, exceptions
 from .jwt_utils import jwt_decode
 
 User=get_user_model()
-SECRET_KEY= settings.SECRET_KEY
+SECRET_KEY= settings.JWT_SECRET_KEY
 
 class JWTAuthentication(authentication.BaseAuthentication):
     def authenticate(self, request):

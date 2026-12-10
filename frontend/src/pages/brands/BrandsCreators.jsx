@@ -4,6 +4,8 @@ import { brands } from "../../components/data/Brands";
 import BrandCard from "../../components/ui/BrandCard";
 import { fetchBrands } from "../../services/CreatorListBrands";
 import { useAuth } from "../../context/context";
+import { useNavigate } from "react-router-dom";
+import { toast } from "react-toastify";
 
 const PAGE_SIZE = 9
 const check_btn = [
@@ -13,6 +15,7 @@ const check_btn = [
 ]
 export default function BrandsCreators(){
     const { loading, user } = useAuth()
+const navigate = useNavigate()
 const [check, setCheck]=useState('All')
 const [page, setPage] =useState(1)
 const [dataBrands, setDataBrands] = useState([])
@@ -99,7 +102,7 @@ const visibleBrands = filteredBrands.slice(startIndex, startIndex + PAGE_SIZE)
                 ) : ( 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {visibleBrands.map((brand)=>(
-                    <BrandCard key={brand.id} {...brand}/>
+                    <BrandCard key={brand.id} {...brand} onView={() => navigate(`/browse/${brand.id}`)}/>
                     ))}
                 </div>
                 )}

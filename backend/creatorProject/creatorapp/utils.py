@@ -1,5 +1,6 @@
 import requests
 from django.conf import settings
+from .models import OfferTags
 from rest_framework.response import Response
 from rest_framework.views import exception_handler
 
@@ -51,3 +52,17 @@ def verify_turnstile(token, remote_ip=None):
 
     
     return res.get('success', False)
+
+
+def get_or_create_tags(names):
+    """
+    offers and requests share the offer_tags table: reuse a tag whose name matches ignoring case, otherwise create it
+    names are already cleaned by the serializer (trimmed, deduped)
+    """
+    tags = []
+    for name in names:
+        tag = OfferTags.objects.filter(name__iexact=name).first()
+        if tag is None:
+            tag = OfferTags.objects.create(name=name)
+        tags.append(tag)
+    return tags

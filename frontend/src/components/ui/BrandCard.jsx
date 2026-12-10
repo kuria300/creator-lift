@@ -1,12 +1,19 @@
 import { ChevronRight, MapPin, Sparkles } from "lucide-react";
 import { useState } from "react";
 
-export default function BrandCard({ username, brand_avatarUrl, bio, speciality_tags, active_deals }) {
+export default function BrandCard({ username, brand_avatarUrl, bio, speciality_tags, active_deals, onView }) {
   const [expanded, setExpanded] = useState(false);
-  const isLong = bio.length > 100;
+  // bio is nullable on Profiles
+  const isLong = (bio ?? "").length > 100;
 
   return (
-    <div className="group bg-white rounded-xl border border-gray-100 overflow-hidden hover:shadow-xl hover:border-emerald-100 transition-all duration-300 flex flex-col">
+    <div
+      role="link"
+      tabIndex={0}
+      onClick={onView}
+      onKeyDown={(e) => { if (e.key === "Enter") onView?.() }}
+      className="group cursor-pointer bg-white rounded-xl border border-gray-100 overflow-hidden hover:shadow-xl hover:border-emerald-100 transition-all duration-300 flex flex-col"
+    >
       <div className="relative h-40 overflow-hidden bg-gray-100">
         <img
           src={brand_avatarUrl}
@@ -37,7 +44,7 @@ export default function BrandCard({ username, brand_avatarUrl, bio, speciality_t
           </p>
           {isLong && (
             <button
-              onClick={() => setExpanded((prev) => !prev)}
+              onClick={(e) => { e.stopPropagation(); setExpanded((prev) => !prev) }}
               className="text-xs font-bold text-emerald-600 hover:text-emerald-700 mt-1"
             >
               {expanded ? "Show less" : "Read more"}
@@ -64,9 +71,9 @@ export default function BrandCard({ username, brand_avatarUrl, bio, speciality_t
         <div className="flex items-center justify-between pt-3 border-t border-gray-50">
           
 
-          <button className="flex items-center gap-1 text-xs font-bold text-emerald-600 group-hover:gap-2 transition-all">
+          <span className="flex items-center gap-1 text-xs font-bold text-emerald-600 group-hover:gap-2 transition-all">
             View Profile <ChevronRight className="w-3.5 h-3.5" />
-          </button>
+          </span>
         </div>
       </div>
     </div>

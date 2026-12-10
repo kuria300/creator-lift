@@ -1,13 +1,14 @@
 import { Paperclip, Search, ChevronLeft, Ellipsis, Send, MessageCircle, X, LoaderCircle, FileText, Download } from "lucide-react"
 import { useState, useEffect, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
-import { toast } from "sonner"
+import { toast } from "react-toastify"
 import { useAuth } from "../../context/context"
 import { singletonSockets } from "../../lib/Socket"
 import { fetchConversations } from "../../services/Sockets/AcceptMessages"
 import { fetchConversationMessages } from "../../services/Sockets/Convmessages"
 import { attchmentUpload, saveAttchment } from "../../services/AvataerUser"
 import axios from "axios"
+import { formatTime, formatDayLabel, formatListTime, isSameDay } from "../../utilities/chatDate"
 
 const AVATARS = [
   "bg-emerald-100 text-emerald-700",
@@ -24,9 +25,6 @@ const avatarFor = (id) =>
 
 const initialsOf = (name = "") =>
   name.split(" ").filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?"
-
-const formatTime = (iso) =>
-  iso ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""
 
 const formatSize = (bytes) => {
   if (!bytes) return ""
@@ -47,7 +45,7 @@ const toConversation = (c) => {
     id: String(c.id),
     initials: initialsOf(name),
     company: name,
-    time: formatTime(c.last_message_at),
+    time: formatListTime(c.last_message_at),
     project: c.project ?? "",
     message: c.last_message ?? "say hello",
     unread: c.unread_count ?? 0,
@@ -61,7 +59,9 @@ const toMessage = (m, myId) => {
     id: String(m.id),
     sender: String(senderId) === String(myId) ? "me" : "other",
     text: m.message ?? m.text ?? "",
-    time: formatTime(m.created_at),
+    // websocket payloads may lack created_at; they arrive live, so "now" is the right day
+    createdAt: m.created_at ?? new Date().toISOString(),
+    time: formatTime(m.created_at ?? new Date().toISOString()),
     attachmentUrl: m.attachment_url ?? null,
     attachmentType: m.attachment_type ?? null,
     attachmentSize: m.attachment_size ?? null,
@@ -209,7 +209,7 @@ useEffect(() => {
             ? {
                 ...c,
                 message: msg.text || (msg.attachmentUrl ? "Attachment" : ""),
-                time: msg.time,
+                time: formatListTime(msg.createdAt),
                 unread: data.type === "new_message" && !isActive ? c.unread + 1 : c.unread,
               }
             : c
@@ -435,8 +435,17 @@ useEffect(() => {
                   <p className="text-center text-sm text-gray-400">No messages yet. Say hello!</p>
                 )}
 
-                {messages.map((message) => (
-                  <div key={message.id} className={`flex gap-3 ${message.sender === "me" ? "flex-row-reverse" : "flex-row"} `}>
+                {messages.map((message, index) => (
+                  <div key={message.id}>
+                  {/* day separator, like WhatsApp: shown before the first message of each day */}
+                  {!isSameDay(message.createdAt, messages[index - 1]?.createdAt) && (
+                    <div className="sticky top-0 z-10 flex justify-center py-2">
+                      <span className="rounded-lg bg-white/90 px-3 py-1 text-[11px] font-semibold text-gray-500 shadow-sm border border-gray-100">
+                        {formatDayLabel(message.createdAt)}
+                      </span>
+                    </div>
+                  )}
+                  <div className={`flex gap-3 ${message.sender === "me" ? "flex-row-reverse" : "flex-row"} `}>
 
                     {message.sender === "other" && (
                       <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 mt-1 ${activeConversation.avatar}`}>
@@ -522,6 +531,7 @@ useEffect(() => {
                         {message.time}
                       </p>
                     </div>
+                  </div>
                   </div>
                 ))}
                 <div ref={bottomRef} />

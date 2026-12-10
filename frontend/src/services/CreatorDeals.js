@@ -1,6 +1,6 @@
 import axios from "axios";
 
-const BASE = 'http://localhost:8000/api'
+const BASE = 'http://localhost/api'
 
 export const CreatorDealsm = async()=>{
     try{

@@ -10,7 +10,7 @@ const ChooseRole = () => {
 
     const handleRedirect =()=>{
         if(!role){
-            toast.error('select role!', {position:'top-center',
+            toast.error('select role!', {
                 className:"bg-red-500 text-white font-medium rounded-sm px-3 py-1 text-sm"
             })
             return;

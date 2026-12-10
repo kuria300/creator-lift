@@ -5,6 +5,8 @@ import { Login } from "../src/pages/login/Login"
 import { Home } from "./components/Home"
 import Signin from '../src/pages/signin/Signin'
 import ChooseRole from "../src/pages/roles/ChooseRole"
+import ForgotPassword from "./pages/forgotpassword/ForgotPassword"
+import ResetPassword from "./pages/resetpassword/ResetPassword"
 import Dashboard from "./pages/dashboard/Dashboard"
 import Deals from "../src/pages/deals/Deals"
 import Offers from "../src/pages/offers/Offers"
@@ -14,6 +16,7 @@ import Settings from "./pages/settings/Settings"
 import AppLayout from "./AppLayout"
 import ProtectedRoute from "./ProtectedRoute"
 import Brands from "./pages/brands/Brands"
+import Brandsdetail from "./pages/brands/Brandsdetail"
 import Payments from "./pages/Payments/Payments"
 
 function App() {  
@@ -25,6 +28,8 @@ function App() {
      <Route path="/Login" element={<Login />}/>
      <Route path="/Signin/:role" element={<Signin />}/>
      <Route path="/choose-role" element={<ChooseRole />}/>
+     <Route path="/forgot-password" element={<ForgotPassword />}/>
+     <Route path="/reset-password/:uid/:token" element={<ResetPassword />}/>
 
      
     <Route element={<ProtectedRoute Roles={["creator", "brand"]} />}>
@@ -36,6 +41,7 @@ function App() {
       <Route path="/support" element={<Support />}/>
       <Route path="/settings" element={<Settings />}/>
       <Route path='/browse' element={<Brands />}/>
+      <Route path='/browse/:id' element={<Brandsdetail />}/>
       <Route path='/payments' element={<Payments />}/>
       </Route>
     </Route>

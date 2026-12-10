@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 import os
 from pathlib import Path
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 from datetime import timedelta
 
 load_dotenv()
@@ -52,6 +53,18 @@ GOOGLE_CLIENT_ID= os.getenv('GOOGLE_CLIENT_ID')
 GOOGLE_SECRET= os.getenv('GOOGLE_CLIENT_SECRET')
 GOOGLE_REDIRECT=os.getenv('GOOGLE_REDIRECT_URL')
 SECRET_KEY=os.getenv('SECRET_KEY')
+# JWTs get their own key: HS256 needs at least 32 bytes (RFC 7518 3.2), generate one with
+# python -c "import secrets; print(secrets.token_urlsafe(64))"
+JWT_SECRET_KEY=os.getenv('JWT_SECRET_KEY')
+if not JWT_SECRET_KEY or len(JWT_SECRET_KEY.encode()) < 32:
+    raise ImproperlyConfigured('JWT_SECRET_KEY must be set in .env and be at least 32 bytes long')
+
+# password reset emails: the console backend prints each email (with its reset link) in the server terminal
+# set EMAIL_BACKEND + EMAIL_HOST/PORT/HOST_USER/HOST_PASSWORD in .env to send real mail over SMTP
+EMAIL_BACKEND=os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+DEFAULT_FROM_EMAIL=os.getenv('DEFAULT_FROM_EMAIL', 'Creator Lift <no-reply@creatorlift.local>')
+FRONTEND_URL=os.getenv('FRONTEND_URL', 'http://localhost:5173')  # where the reset link in the email points
+PASSWORD_RESET_TIMEOUT=60 * 60  # reset links expire after 1 hour (Django's default is 3 days)
 GEMINI_API_KEY=os.getenv('GEMINI_API_KEY')
 GEMINI_MODEL=os.getenv('GEMINI_MODEL')
 MINIO_ENDPOINT=os.getenv('MINIO_ENDPOINT')
@@ -98,7 +111,7 @@ CACHES = {
 
                 'max_connections': 50,          # max 50 open connections at once
                 'socket_connect_timeout': 5,    # wait max 5s to open a connection
-                'socket_timeout': 30,            # wait max 30s for a command response
+                'socket_timeout': 60,            # wait max 60s for a command response
                 'retry_on_timeout': True,       # on timeout, try once more silently
 }
         },
@@ -114,7 +127,7 @@ CACHES = {
             'CONNECTION_POOL_KWARGS': {
                 'max_connections': 50,         
                 'socket_connect_timeout': 5,    
-                'socket_timeout': 5,            
+                'socket_timeout': 60,            
                 'retry_on_timeout': True,       
         }
         },
@@ -139,7 +152,7 @@ REST_FRAMEWORK={
     # a custom exception handler all error spass through to shape the eroor object 
 
     # define what chat_begin is
-    "DEFAULT_THROTTLE_RATES": { "start_chat": "30/hour", "proposal_accept": "30/hour", "chat_messages": "30/hour" }
+    "DEFAULT_THROTTLE_RATES": { "start_chat": "30/hour", "proposal_accept": "30/hour", "proposal_create": "30/hour", "password_forgot": "5/hour", "chat_messages": "30/hour" }
 }
 
 # DjangoModelPermissionsOrAnonReadOnly- get allowed without auth but post put del not

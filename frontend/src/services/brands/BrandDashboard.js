@@ -68,3 +68,16 @@ export const fetchCreators = async () => {
     }
 }
 
+
+// payload: { title, description, amount, platform, deadline, content_type, tags }
+// rethrows the axios error (not new Error(message)) because field errors come back as an object
+export const createBrandRequest = async (payload) => {
+    try{
+        const res = await axios.post(`${BASE}/request/brand`, payload, { withCredentials: true })
+        return res.data.request
+
+    }catch(error){
+        console.error(error.response?.data?.error ?? error.message)
+        throw error
+    }
+}

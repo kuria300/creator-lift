@@ -2,7 +2,7 @@ import { User, Camera } from "lucide-react";
 import { fetchCreatorProfile, fetchSP, handleSaveProfile } from "../../services/CreatorDashboard";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../../context/context";
-import { toast } from "react-toastify";
+import { toast } from "react-toastify"
 import axios from "axios";
 import { AvaterUpload } from "../../services/AvataerUser";
 

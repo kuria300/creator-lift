@@ -2,7 +2,7 @@ import { googleLogout, useGoogleLogin } from "@react-oauth/google";
 import { useContext, createContext, useState, useEffect, useRef } from "react";
 import axios from 'axios';
 import { useNavigate } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "react-toastify";
 
 const AuthContext= createContext(null)
 
@@ -23,7 +23,17 @@ const AuthProvider=({children})=>{
     const [processed, setProcessed]=useState(false)
     const [openAi, setOpenAi] = useState(false);
     const loggedin = useRef(false)
-    const [avatarUrl, setAvater]=useState('')
+    //const [avatarUrl, setAvater]=useState('')
+
+    // derived from user so login, /api/me and avatar uploads all stay in sync
+    const avatarUrl = user?.avatar_url ?? ""
+
+    const saveUser = (data) => {
+        setUser(data)
+        setRole(data?.role ?? null)
+        if (data) localStorage.setItem('user', JSON.stringify(data))
+        else localStorage.removeItem('user')
+    }
 
     // toggle sidebar
     const [isOpen, setIsopen] = useState(true)
@@ -35,29 +45,25 @@ const AuthProvider=({children})=>{
         const storeSession = async ()=>{
             try{
 
-                const res = await axios.get('http://localhost:8000/api/me', { withCredentials: true})
+                const res = await axios.get('http://localhost/api/me', { withCredentials: true})
                 if(loggedin.current) return
-                setUser(res.data)
-                setRole(res.data.role)
-                setAvater(res.data.avatar_url ?? '')
+                saveUser(res.data)
+                //setRole(res.data.role)
+                //setAvater(res.data.avatar_url ?? '')
 
                 // console.log(user, role)
-                localStorage.setItem('user', JSON.stringify(res.data))
+                //localStorage.setItem('user', JSON.stringify(res.data))
 
             }catch(err){
                 // token expired or invalid
                  if(loggedin.current) return
                 console.error(err)
-                setUser(null)
-                setRole(null)
-                setAvater('')
-                localStorage.removeItem('user')
-                
+                saveUser(null)
+
             }finally{
-               setTimeout(() => {
-                setLoading(false);
-                setProcessed(true);
-            }, 2000);
+                // done as soon as /api/me answers, no artificial wait
+                setLoading(false)
+                setProcessed(true)
             }
         }
 
@@ -81,33 +87,34 @@ const AuthProvider=({children})=>{
          console.log(codeResponse.code)
          //console.log(res.data)
          loggedin.current = true
-         setUser(res.data.data)
-         setRole(res.data.data.role)
+         saveUser(res.data.data)
+         //setUser(res.data.data)
+         //setRole(res.data.data.role)
 
         //  console.log(`role: ${role}` )
         //  console.log(`user: ${user}` )
          navigate('/dashboard')
          if(res.data.is_new){
-            toast.success('Account created successfully!', {position:'top-center'})
+            toast.success('Account created successfully!')
          }else{
-            toast.success('Welcome Back!', {position:'top-center'})
+            toast.success('Welcome Back!')
          }
          
         }catch(error){
             const errMsg  = error.response?.data.role
             // console.error('2', errMsg)
             if(errMsg){
-              toast.error('Please register first!.', { position: 'top-center' })
+              toast.error('Please register first!.')
               navigate('/choose-role')
             }else{
-              toast.error('Signup Failed.Try again Later', {position:'top-center'})
+              toast.error('Signup Failed.Try again Later')
             }
         }finally{
             setGoogleLoading(false)
         }
         },
       
-        onError: ()=>toast.error('Login failed', {position: 'top-center'})
+        onError: ()=>toast.error('Login failed')
     })
 
     const LoginG=(role)=>{
@@ -116,13 +123,23 @@ const AuthProvider=({children})=>{
        googleLogin()
     }
 
+    // email login / signup: same as the google flow, set role too (ProtectedRoute checks it)
+    // and mark logged in so a late /api/me response from page load can't wipe this session
     const updateState = (data)=> {
-        setUser(data)
-        localStorage.setItem('user',JSON.stringify(data))
+        loggedin.current = true
+        saveUser(data)
+        //setUser(data)
+        //setRole(data.role)
+        //localStorage.setItem('user',JSON.stringify(data))
     }
 
-    const updateAvatar =(data)=>{
-        setAvater(data)
+    const updateAvatar = (url) => {
+    setUser(prev => {
+        if (!prev) return prev
+        const next = { ...prev, avatar_url: url }
+        localStorage.setItem('user', JSON.stringify(next))
+        return next
+      })
     }
   
 
@@ -137,19 +154,23 @@ const AuthProvider=({children})=>{
 
      const Logout= async()=>{
       try{
-        await axios.post('http://localhost:8000/api/logout', {}, { withCredentials: true})
+        await axios.post('http://localhost/api/logout', {}, { withCredentials: true})
         toast.success('Logout successfully')
       }catch(err){
         console.error(err)
       }finally{
         // always run regardless of failure
-         setUser(null)
-        localStorage.removeItem('user')
+        loggedin.current = false
+        saveUser(null)
+        //setUser(null)
+        //setRole(null)
+        //setAvater('')
+        //localStorage.removeItem('user')
       }
     }
 
     return (
-     <AuthContext.Provider value={{ user, LoginG, Logout, isOpen,loading, togglesidebar, updateState, googleLoading, processed, role, openAi, toggleAiState, updateAvatar, avatarUrl, setAvater}}>
+     <AuthContext.Provider value={{ user, LoginG, Logout, isOpen,loading, togglesidebar, updateState, googleLoading, processed, role, openAi, toggleAiState, updateAvatar, avatarUrl, setAvater: updateAvatar}}>
       {children}
     </AuthContext.Provider>
     )

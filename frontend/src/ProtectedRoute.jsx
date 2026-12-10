@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "./context/context";
 import { Outlet, useNavigate } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "react-toastify";
 import { useAuthSocket } from "./hooks/useAuthSocket";
 
 // useEffect places at top of tree doesnt unmount in module level unmounts 

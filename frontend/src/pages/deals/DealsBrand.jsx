@@ -3,7 +3,7 @@ import { useAuth } from '../../context/context'
 import { useState } from 'react'
 import { MessageSquare, ArrowUpRight, Calendar, DollarSign, Clock, LoaderCircle } from "lucide-react";
 import { fetchBrandDeals } from '../../services/brands/BrandDashboard';
-import { toast } from 'react-toastify';
+import { toast } from 'react-toastify'
 import { formatKES } from '../../utilities/format';
 
 const btns = ['All Deals', 'active', 'completed', 'cancelled']

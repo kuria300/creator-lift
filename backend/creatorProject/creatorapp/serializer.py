@@ -1,23 +1,43 @@
 import re
 from rest_framework import serializers
+from django.conf import settings
+from django.utils import timezone
 from .models import Proposals, customUsersData, CreatorsWorks, Offers, Requests, Deals, AIConversation, AIMessage, Profiles, ProfileSpeciality, Messages
 from django.contrib.auth.password_validation import validate_password
 
+# same rules as strongPassword in the frontend (utilities/PassSchema.js), then Django's built-in validators
+def validate_strong_password(value):
+    rules = [
+        (len(value) >= 8, "Password must be at least 8 characters"),
+        (re.search(r'[A-Z]', value), "Must include at least one uppercase letter"),
+        (re.search(r'[a-z]', value), "Must include at least one lowercase letter"),
+        (re.search(r'[0-9]', value), "Must include at least one number"),
+        (re.search(r'[^A-Za-z0-9]', value), "Must include at least one special character"),
+    ]
+    for passed, message in rules:
+        if not passed:
+            raise serializers.ValidationError(message)
+    validate_password(value)
+    return value
+
+
 class Userserializer(serializers.ModelSerializer):
+    # avatar lives on Profiles, not on the user row, so it must be a read-only method field
+    avatar_url = serializers.SerializerMethodField()
+
     class Meta:
         model= customUsersData
-        fields=('id', 'email','username','role','password')
+        fields=('id', 'email','username','role','password', 'avatar_url')
         extra_kwargs={
             'password': {'write_only': True}
         }
 
-
+    def get_avatar_url(self, obj):
+        profile = getattr(obj, "profile", None)  
+        return profile.avatar_url if profile else None
+    
     def validate_password(self, value):
-        if len(value) < 4:
-            raise serializers.ValidationError(
-                "Password must be at least 4 characters long"
-            )
-        return value
+        return validate_strong_password(value)
 
     def validate_username(self, value):
         pattern = r'^[a-zA-Z][a-zA-Z0-9_]{4,14}$'
@@ -82,7 +102,8 @@ class RequestSerializer(serializers.ModelSerializer):
         fields = ['id', 'title', 'description', 'amount', 'platform', 'deadline', 'status', 'tags', 'brand']
 
     def get_tags(self, obj):
-        return [ rt.tag.name for rt in obj.tags.select_related('tag').all()]
+        # .all() reuses the view's prefetch_related('tags__tag'); select_related here would ignore it and query per request
+        return [ rt.tag.name for rt in obj.tags.all()]
 
     def get_brand(self, obj):
         return obj.brand.username
@@ -116,7 +137,7 @@ class CreatorOfferSerializer(serializers.ModelSerializer):
 
     class Meta:
         model=Offers
-        fields =['id', 'title', 'description', 'amount', 'delivery_days', 'status', 'image_url', 'tags', 'creator_username']
+        fields =['id', 'title', 'description', 'amount', 'delivery_days', 'status', 'content_type', 'image_url', 'tags', 'creator_username']
 
     def get_tags(self, obj):
         return [ot.tag.name for ot in obj.tags.all()] 
@@ -173,8 +194,85 @@ class PasswordChangeSerializer(serializers.Serializer):
 
     def validate_newPassword(self, value):
         # runs Django's builtin password strength rules too
-        validate_password(value)
+        return validate_strong_password(value)
+
+    def validate(self, data):
+        if data['newPassword'] != data['confirmNewPassword']:
+            raise serializers.ValidationError({"confirmNewPassword": "Passwords do not match"})
+
+        return data
+
+
+# ---- create offer (creator) / create request (brand): input only, the owner always comes from request.user
+
+CONTENT_TYPE_CHOICES = Offers.CONTENT_TYPE_CHOICES
+
+
+def clean_tag_names(value):
+    """ trim, drop empty ones and drop duplicates ignoring case ("UGC" and "ugc" are one tag) """
+    cleaned, seen = [], set()
+    for name in value:
+        name = name.strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            cleaned.append(name)
+    return cleaned
+
+
+def validate_uploaded_image_url(value):
+    """ only accept images uploaded through our own presign flow, never an arbitrary url """
+    if value and not value.startswith(f"{settings.MINIO_PUBLIC_URL}/{settings.MINIO_BUCKET}/"):
+        raise serializers.ValidationError("Image must be uploaded through Creator Lift")
+    return value
+
+
+class CreateOfferSerializer(serializers.Serializer):
+    title = serializers.CharField(max_length=255)
+    description = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=1)
+    delivery_days = serializers.IntegerField(min_value=1, max_value=365)  # SmallIntegerField in the model
+    content_type = serializers.ChoiceField(choices=CONTENT_TYPE_CHOICES)
+    image_url = serializers.CharField(required=False, allow_blank=True)
+    tags = serializers.ListField(child=serializers.CharField(max_length=30), required=False, max_length=5)
+
+    def validate_image_url(self, value):
+        return validate_uploaded_image_url(value)
+
+    def validate_tags(self, value):
+        return clean_tag_names(value)
+
+
+class CreateRequestSerializer(serializers.Serializer):
+    title = serializers.CharField(max_length=255)
+    description = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=1)
+    platform = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    deadline = serializers.DateField(required=False, allow_null=True)
+    content_type = serializers.ChoiceField(choices=CONTENT_TYPE_CHOICES, required=False, allow_blank=True)
+    tags = serializers.ListField(child=serializers.CharField(max_length=30), required=False, max_length=5)
+
+    def validate_deadline(self, value):
+        if value and value < timezone.localdate():
+            raise serializers.ValidationError("Deadline can't be in the past")
         return value
+
+    def validate_tags(self, value):
+        return clean_tag_names(value)
+
+
+class ForgotPasswordSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+# uid + token come from the emailed link, the user never types them
+class ResetPasswordSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+    newPassword = serializers.CharField(write_only=True)
+    confirmNewPassword = serializers.CharField(write_only=True)
+
+    def validate_newPassword(self, value):
+        return validate_strong_password(value)
 
     def validate(self, data):
         if data['newPassword'] != data['confirmNewPassword']:
@@ -216,7 +314,7 @@ class RequestsBrandSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Requests
-        fields = [ 'id', 'title', 'description', 'amount', 'plaform', 'deadline', 'status', 'tags', 'num_proposals']
+        fields = [ 'id', 'title', 'description', 'amount', 'platform', 'deadline', 'status', 'tags', 'num_proposals']
 
     def get_tags(self, obj):
         return [rt.tag.name for rt in obj.tags.all()]
@@ -229,10 +327,11 @@ class ProposalsBrandSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Proposals
-        fields = ['id','avatar_url','title', 'delivery_days','proposed_price', 'status', 'tags']
+        fields = ['id','avatar_url','title', 'username', 'delivery_days','proposed_price', 'status', 'tags']
 
+    # proposals have no tags of their own, show the tags of the request they were sent on
     def get_tags(self, obj):
-        return [pt.tag.name for pt in obj.tags.all()]
+        return [rt.tag.name for rt in obj.request.tags.all()]
     def get_avatar_url(self, obj):
         return obj.creator.avatar_url
     def get_title(self, obj):
@@ -333,6 +432,12 @@ class StartConvoFromProposalSerializer(serializers.Serializer):
 
 class StartConvoFromDealSerializer(serializers.Serializer):
     deal_id = serializers.UUIDField()
+
+# input only: creator comes from request.user, never from the body
+class CreateProposalSerializer(serializers.Serializer):
+    request_id = serializers.UUIDField()
+    proposed_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=1)
+    delivery_days = serializers.IntegerField(min_value=1)
 
 class MessageSerializer(serializers.ModelSerializer):
     sender_username = serializers.SerializerMethodField()

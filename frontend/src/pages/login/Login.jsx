@@ -1,18 +1,19 @@
-import React, { useState, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { Mail, MailOpen, LockKeyhole, KeyIcon, LoaderCircle, ArrowLeftIcon } from 'lucide-react'
 import '../../App.css'
-import main from '../../assets/logos/main.png'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/context'
 import axios from 'axios'
 import { Turnstile } from '@marsidev/react-turnstile'
-import { toast } from 'sonner'
+import { toast } from 'react-toastify'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { LoginSchema } from '../../utilities/AuthSchema'
+import { getAuthErrorMessage } from '../../utilities/authError'
 
 export const Login = () => {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [errors, setErrors]= useState('')
-  const [loading, setLoading] = useState(false)
+  // server / turnstile errors; field errors come from zod via formState.errors
+  const [serverError, setServerError] = useState('')
   const [mail, setMail]= useState(false)
   const [key, setKey]= useState(false)
   const [token, setToken] = useState('')
@@ -30,59 +31,27 @@ export const Login = () => {
     }
   }
 
-  const handleLogin = async (e) => {
-    e.preventDefault()
-    setErrors('')
+  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
+    resolver: zodResolver(LoginSchema),
+    mode: 'onTouched'
+  })
 
-    const emailRegex = /^[a-zA-Z0-9.+_%-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
+  const onSubmit = async ({ email, password }) => {
+    setServerError('')
+    if (!token) return setServerError('Please complete the verification!')
 
-    if (!email || email.trim() === '')return setErrors('Email is required!')
-    if (!emailRegex.test(email))return setErrors('Invalid email address!')
-    if (!password || password.trim() === '') return setErrors('Password is required!')
-    if (password.length < 6)return setErrors('Password must be at least 6 characters!')
-    if (!token) return setErrors('Please complete the verification!')
-
-    setLoading(true)
     try {
       const res=await axios.post('http://localhost/api/login', { email, password, turnstile_token: token }, { withCredentials: true })
       updateState(res.data.data)
-      console.log(res.data.data)
-      toast.success('Login successful!', { position: 'top-center' })
+      toast.success('Login successful!')
       navigate('/dashboard')
-   } catch (error) {
-  console.error(error.response?.data ?? error);
+    } catch (error) {
+      console.error(error.response?.data ?? error)
+      setServerError(getAuthErrorMessage(error, 'Login failed!'))
 
-  const data = error.response?.data;
-  let message = "Login failed!";
-
-  if (!error.response) {
-    // No response: network down, CORS block, or server unreachable
-    message = "Network error. Check your connection and try again.";
-  } else if (typeof data === "string") {
-    // Plain text only, not a Django HTML debug page
-    if (data.length < 200 && !data.trim().startsWith("<")) message = data;
-  } else if (data && typeof data === "object") {
-    if (typeof data.error === "string") {
-      message = data.error;
-    } else if (typeof data.detail === "string") {
-      message = data.detail; // DRF style
-    } else {
-      // Serializer errors: { field: ["message"] }
-      const first = Object.values(data)[0];
-      const msg = Array.isArray(first) ? first[0] : first;
-      if (typeof msg === "string") message = msg;
-    }
-  } else if (error.message) {
-    message = error.message;
-  }
-
-  setErrors(message);
-
-  // Turnstile tokens are single-use, so a failed attempt needs a fresh one
-  turnstileRef.current?.reset();
-  setToken("");
-} finally {
-      setLoading(false)
+      // Turnstile tokens are single-use, so a failed attempt needs a fresh one
+      turnstileRef.current?.reset()
+      setToken('')
     }
   }
 
@@ -96,7 +65,7 @@ export const Login = () => {
       <div className="absolute inset-0 bg-black/60" />
   </div>
     <div className='flex-1 flex justify-center items-center'>
-      <form onSubmit={handleLogin} className="form-cont_login">
+      <form onSubmit={(e) => handleSubmit(onSubmit)(e)} noValidate className="form-cont_login">
 
         {/* Header */}
         <Link to='/' className='group mb-4 transition-all flex items-center gap-1'>
@@ -130,9 +99,9 @@ export const Login = () => {
         </div>
 
         {/* Errors */}
-        {errors && (
+        {serverError && (
           <p className="text-xs text-red-500  rounded-md px-3 py-2 mb-3">
-            {errors}
+            {serverError}
           </p>
         )}
 
@@ -140,38 +109,34 @@ export const Login = () => {
         <div className="input-container">
           <input
             type="email"
-            name="email"
             className="w-full placeholder:text-slate-400 text-sm rounded-lg px-6 py-2 
                        border border-gray-300 outline-none text-slate-800 pr-3  focus:border-blue-300 focus:ring-2 focus:ring-blue-300 transition-colors"
             placeholder="example@gmail.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            {...register('email', { onBlur: () => setMail(false) })}
             onFocus={() => setMail(true)}
-            onBlur={() => setMail(false)}
           />
           {mail
             ? <MailOpen className="input-icon" aria-hidden="true" />
             : <Mail className="input-icon  " aria-hidden="true" />
           }
+          {errors.email && <p className="text-xs text-red-500 mt-1">{errors.email.message}</p>}
         </div>
 
         {/* Password */}
         <div className="input-container mt-3">
           <input
             type="password"
-            name="password"
              className="w-full placeholder:text-slate-400 text-sm rounded-lg px-6 py-2 
                        border border-gray-300 outline-none text-slate-800 pr-3  focus:border-blue-300 focus:ring-2 focus:ring-blue-300 transition-colors"
             placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            {...register('password', { onBlur: () => setKey(false) })}
             onFocus={() => setKey(true)}
-            onBlur={() => setKey(false)}
           />
           {key
             ? <KeyIcon className="input-icon" aria-hidden="true" />
             : <LockKeyhole className="input-icon" aria-hidden="true" />
           }
+          {errors.password && <p className="text-xs text-red-500 mt-1">{errors.password.message}</p>}
         </div>
 
         {/* Forgot password */}
@@ -193,13 +158,13 @@ export const Login = () => {
             onError={() => {
               setToken('')
               setTurnstileLoading(false)
-              setErrors('Verification failed. Please try again.')
+              setServerError('Verification failed. Please try again.')
             }}
             onExpire={() => setToken('')}
             onUnsupported={() => {
               setToken('')
               setTurnstileLoading(false)
-              setErrors('Your browser does not support verification.')
+              setServerError('Your browser does not support verification.')
             }}
             className="rounded-2xl"
           />
@@ -209,14 +174,14 @@ export const Login = () => {
 
         <button
           type="submit"
-          disabled={loading || turnstileLoading || !token}
+          disabled={isSubmitting || turnstileLoading || !token}
          className={`form-btn ${
-          loading || turnstileLoading || !token
+          isSubmitting || turnstileLoading || !token
             ? 'opacity-50 cursor-not-allowed'
             : 'cursor-pointer'
         }`}
         >
-          {loading
+          {isSubmitting
             ? <LoaderCircle className="animate-spin mx-auto h-4 w-4" />
             : turnstileLoading
               ? 'Loading verification...'

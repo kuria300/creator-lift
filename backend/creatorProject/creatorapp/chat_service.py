@@ -10,8 +10,13 @@ def start_conversation(brand, creator, deal=None, proposal=None):
     if brand.role != "brand" or creator.usersdata.role != "creator":
         raise exceptions.ValidationError('Not acceptable participants')
 
-    # defaults is only used when chat is new the deal you pass in is ignored and the old chat is returned as it was
-    conv, _ = Conversations.objects.get_or_create(
-        brand=brand, creator=creator, defaults={"proposal": proposal,"deal": deal}
+    # one chat per brand+creator pair. A new deal/proposal re-points that same chat to it
+    # (deal 1 -> deal 2 keeps the history). Proposal and deal move together so the chat never
+    # shows deal 1 next to proposal 2. A plain "Message" click passes neither and changes nothing.
+    defaults = {"proposal": proposal, "deal": deal} if (proposal or deal) else {}
+    conv, created = Conversations.objects.update_or_create(
+        brand=brand,
+        creator=creator,
+        defaults=defaults,
     )
-    return conv
+    return conv, created

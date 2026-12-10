@@ -6,7 +6,7 @@ export const ImageUpload = async (fileExt)=> {
     try{
         const res = await axios.post(`${BASE}/offers/image-presign`, { file_ext: fileExt }, { withCredentials: true })
 
-        const { presigned_ur, public_url}= res.data
+        const { presigned_url, public_url}= res.data
 
         return { presigned_url, public_url }
 
