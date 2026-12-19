@@ -17,8 +17,8 @@ export function escrowBadge(row, role) {
   if (row.has_open_dispute) return { label: "Disputed · admin reviewing", color: "amber" }
   if (!status || status === "pending") {
     return role === "brand"
-      ? { label: "Awaiting your payment", color: "amber" } // warning: the brand has something to do
-      : { label: "Waiting for brand payment", color: "gray" }
+      ? { label: "Awaiting your payment", color: "amber" } // warning on both sides: the deal is not funded yet
+      : { label: "Waiting for brand payment", color: "amber" }
   }
   if (status === "funded") return { label: "Funds held in escrow", color: "blue" }
   if (status === "released") return { label: role === "brand" ? "Released to creator" : "Paid out to you", color: "green" }

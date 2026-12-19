@@ -2,8 +2,8 @@ import { LoaderCircle, Search } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom"; 
 import CreatorCard from "../../components/ui/CreatorCard";
+import SpecialityFilter from "../../components/ui/SpecialityFilter";
 import InviteCreatorModal from "../../components/ui/InviteCreatorModal";
-import { dummyCreators } from "../../components/data/Creators"
 import { useAuth } from "../../context/context";
 import { fetchCreators } from "../../services/brands/BrandDashboard";
 import { startConversation } from "../../services/Sockets/AcceptMessages";
@@ -113,31 +113,14 @@ const visibleCreators = filteredCreators.slice(startIndex, startIndex + PAGE_SIZ
                 className="w-full pl-14 py-4 bg-white border border-gray-200 rounded-xl text-[12px] outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-50 transition-colors duration-150"
                 />
             </div>
-            {/* one scrollable row of speciality chips with how many creators have each; empty ones are dimmed */}
-            <div className='flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1'>
-                {['All', ...(tags.length ? tags : Object.keys(tagCounts).sort())].map((tag) => {
-                  const count = tag === 'All' ? dataCreators.length : (tagCounts[tag] ?? 0)
-                  const selected = check === tag
-                  return (
-                    <button
-                      key={tag}
-                      onClick={() => handleCategoryClick(tag)}
-                      className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition-colors ${
-                        selected
-                          ? "bg-gray-900 text-white border-gray-900"
-                          : count
-                            ? "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
-                            : "bg-white/60 text-gray-400 border-gray-100 hover:bg-white"
-                      }`}
-                    >
-                      {tag}
-                      <span className={`min-w-5 px-1.5 py-0.5 rounded-full text-[10px] leading-none ${selected ? "bg-white/20 text-white" : count ? "bg-gray-100 text-gray-600" : "bg-gray-50 text-gray-300"}`}>
-                        {count}
-                      </span>
-                    </button>
-                  )
-                })}
-            </div>
+            {/* most-used tags in one short row; "More" opens every speciality grouped by theme */}
+            <SpecialityFilter
+              tags={tags.length ? tags : Object.keys(tagCounts).sort()}
+              counts={tagCounts}
+              total={dataCreators.length}
+              active={check}
+              onChange={handleCategoryClick}
+            />
             </div>
 
             <div className="max-w-[1200px] mx-auto py-10">

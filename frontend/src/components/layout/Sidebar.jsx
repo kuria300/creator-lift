@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Tag, Zap, User, Settings, HelpCircle, Home, CircleQuestionMark, Wallet, Building2, MessageCircle, Users, Lock, AlertTriangle, LayoutDashboard, FileText } from 'lucide-react'
+import { Tag, Zap, User, Settings, HelpCircle, Home, CircleQuestionMark, Wallet, Building2, MessageCircle, Users, Lock, AlertTriangle, LayoutDashboard, FileText, FolderOpen } from 'lucide-react'
 import { useAuth } from '../../context/context'
 import { Link, NavLink } from 'react-router-dom'
 
@@ -35,6 +35,13 @@ const Sidebar = () => {
       icon: Zap,
       label: 'Offers'
     },
+    // /portfolio is a creator-only route
+    ...(role === 'creator' ? [{
+      id:8,
+      to:'/portfolio',
+      icon: FolderOpen,
+      label: 'Your Work'
+    }] : []),
     {
       id:4,
       to:'/message',

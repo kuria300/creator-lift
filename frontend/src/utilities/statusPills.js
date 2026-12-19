@@ -19,7 +19,7 @@ export const STATUS_TONES = {
   offer: { active: "green", paused: "amber", archived: "gray" },
   escrow: { pending: "amber", funded: "blue", released: "green", refunded: "gray" },
   dispute: { open: "amber", resolved_release: "green", resolved_refund: "gray" },
-  payment: { completed: "green", processing: "blue", pending: "gray", failed: "red" },
+  payment: { completed: "green", processing: "blue", pending: "amber", failed: "red" },
 }
 
 // classes for a status pill: pillClass("deal", "active") or pillTone("amber") for a computed tone
