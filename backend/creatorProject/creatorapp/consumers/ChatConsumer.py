@@ -216,7 +216,7 @@ class ChatConsumerWebSockets(AsyncWebsocketConsumer):
         )
         # this is the notification to the other user that a new message has been sent to them 
         # when a user types a message  it travels through websockets to server  after server saves to db, this dict is what is sent to other useer it travels through redis then to new_message of other user to browser
-        if notification["created"]:
+        if notification and notification["created"]:  # None = recipient muted message notifications
             await self.channel_layer.group_send(
                 f"user_{conversation['other_id']}_notifications",
                 {

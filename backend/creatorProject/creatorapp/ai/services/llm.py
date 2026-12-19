@@ -3,6 +3,7 @@
 # If you ever swap Gemini for GPT-4 or Claude, you only change this one file nothing else breaks.
 
 from google import genai
+from google.genai import types
 from django.conf import settings
 import httpx
 
@@ -16,14 +17,16 @@ class GeminiLLM:
         self.async_client = self.client.aio
         self.model= getattr(settings, 'GEMINI_MODEL', 'gemini-3-flash-preview')
 
-    def generate(self, message):
+    def generate(self, message, max_tokens=None):
         """
         send a message and get a response from gemini
+        max_tokens: hard cap on the reply's length (and so its cost); None keeps the model default
         """
         try:
            response = self.client.models.generate_content(
             model=self.model,
             contents=message,
+            config=types.GenerateContentConfig(max_output_tokens=max_tokens) if max_tokens else None,
            )
 
            return response.text

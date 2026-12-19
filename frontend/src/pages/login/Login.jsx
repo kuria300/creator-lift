@@ -44,7 +44,8 @@ export const Login = () => {
       const res=await axios.post('http://localhost/api/login', { email, password, turnstile_token: token }, { withCredentials: true })
       updateState(res.data.data)
       toast.success('Login successful!')
-      navigate('/dashboard')
+      // admins have their own area; /dashboard only allows brands and creators
+      navigate(res.data.data.role === 'admin' ? '/admin' : '/dashboard')
     } catch (error) {
       console.error(error.response?.data ?? error)
       setServerError(getAuthErrorMessage(error, 'Login failed!'))

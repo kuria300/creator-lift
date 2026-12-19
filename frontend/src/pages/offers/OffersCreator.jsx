@@ -1,9 +1,14 @@
 import React, { useEffect } from 'react'
 import { useAuth } from '../../context/context'
+import OfferDetailsModal from '../../components/ui/OfferDetailsModal'
 import { useState } from 'react'
 import { Plus, Search ,  Clock, ChevronRight, LoaderCircle} from 'lucide-react'
 import { AllCreatorOffers, CreatorOffers } from '../../services/CreatorOffers'
 import NewOfferModal from '../../components/ui/NewOfferModal'
+import OfferImage from '../../components/ui/OfferImage'
+import Pager from '../../components/ui/Pager'
+
+const OFFERS_PAGE_SIZE = 9
 
 
 const tabs = ["Browse Offers", "My Offers"];
@@ -14,10 +19,12 @@ const OffersBrand = () => {
 
   const [active, setActive]=useState('Browse Offers')
   const [check, setCheck]=useState('All')
+  const [page, setPage]=useState(1)
 
   const [allOffers, setAllOffers]= useState([])
   const [myOffers, setMyOffers]= useState([])
   const [offerLoading, setOfferLoading]=useState(true)
+  const [selectedOffer, setSelectedOffer]=useState(null)
   const [showNewOffer, setShowNewOffer]=useState(false)
 
   // a new offer is active, so it belongs in both lists right away (no refetch needed)
@@ -64,6 +71,10 @@ const OffersBrand = () => {
   
 const currentOffers = active === 'My Offers' ? myOffers : allOffers
 const chooseOffers = currentOffers.filter((offer)=> check === 'All' || offer.content_type?.toLowerCase() === check.toLowerCase())
+// 9 offers per page; clamp so a filter that shrinks the list never leaves us on an empty page
+const offerPages = Math.max(1, Math.ceil(chooseOffers.length / OFFERS_PAGE_SIZE))
+const offerPage = Math.min(page, offerPages)
+const visibleOffers = chooseOffers.slice((offerPage - 1) * OFFERS_PAGE_SIZE, offerPage * OFFERS_PAGE_SIZE)
 
 if (loading || offerLoading) return (
     <div className="flex items-center justify-center min-h-screen">
@@ -99,7 +110,7 @@ if (loading || offerLoading) return (
           {tabs.map((tab, i)=>(
             <button
             key={i}
-            onClick={()=>setActive(tab)}
+            onClick={()=>{ setActive(tab); setPage(1) }}
             className={`px-4 py-2 rounded-lg text-sm font-bold ${
               active === tab ? "bg-gray-900 text-white" : "bg-gray-200 text-gray-500 border border-gray-200 hover:bg-gray-100"
             }`}
@@ -124,7 +135,7 @@ if (loading || offerLoading) return (
               {check_btn.map((btn)=>(
                 <button
                 key={btn}
-                onClick={()=> setCheck(btn)}
+                onClick={()=>{ setCheck(btn); setPage(1) }}
                 className={`px-4 py-2 rounded-lg text-xs font-bold tracking-wide ${
                  check === btn ? "bg-gray-900 text-white" : "bg-white text-gray-500 border border-gray-200 hover:bg-gray-100"
                 }`}
@@ -146,21 +157,16 @@ if (loading || offerLoading) return (
           )}
         </div>
           ) : (
+            <>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {chooseOffers.map((offer) => (
+              {visibleOffers.map((offer) => (
                 <div
                   key={offer.id}
                   className="group bg-white rounded-xl border border-gray-100 overflow-hidden hover:shadow-lg hover:border-blue-100 transition-all duration-300"
                 >
                   {/* Image */}
                   <div className="relative h-44 bg-gray-100">
-                    {offer.image_url && (
-                      <img
-                        src={offer.image_url}
-                        alt={offer.title}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
+                    <OfferImage src={offer.image_url} alt={offer.title} className="w-full h-full" />
                     {/* type badge — kept from mock structure */}
                     <div className="absolute top-3 left-3 px-2.5 py-1 bg-white/90 backdrop-blur-sm rounded-lg text-[10px] font-bold uppercase tracking-wider text-gray-700">
                       {offer.content_type || 'General'}
@@ -200,8 +206,8 @@ if (loading || offerLoading) return (
                     </div>
 
                     <div className="pt-2">
-                      <button className="w-full py-2 rounded-lg bg-gray-300 text-gray-700 text-sm font-semibold transition-colors duration-300 group-hover:bg-gray-900 group-hover:text-white">
-                        Apply Today
+                      <button onClick={() => setSelectedOffer(offer)} className="w-full py-2 rounded-lg bg-gray-300 text-gray-700 text-sm font-semibold transition-colors duration-300 group-hover:bg-gray-900 group-hover:text-white">
+                        View Offer
                         <ChevronRight className="w-4 h-4 inline-block transform transition-transform duration-300 group-hover:translate-x-2 ease-in-out" />
                       </button>
                     </div>
@@ -209,10 +215,16 @@ if (loading || offerLoading) return (
                 </div>
               ))}
             </div>
+            <Pager page={offerPage} total={chooseOffers.length} pageSize={OFFERS_PAGE_SIZE} totalPages={offerPages} onChange={setPage} />
+            </>
           )}
         </div>
         </section>
       <NewOfferModal open={showNewOffer} onClose={() => setShowNewOffer(false)} onCreated={handleOfferCreated} />
+      <OfferDetailsModal
+        offer={selectedOffer}
+        onClose={() => setSelectedOffer(null)}
+      />
     </>
   )
 }

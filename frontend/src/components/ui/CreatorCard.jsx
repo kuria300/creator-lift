@@ -3,7 +3,7 @@ import { useState } from "react"
 
 
 // FIX 1: added onMessage and messaging (passed in by BrandsBrnds)
-export default function CreatorCard({ username, bio, speciality_tags = [], creator_avatar_url, num_deals_done, match_percent, onMessage, messaging }) {
+export default function CreatorCard({ username, bio, speciality_tags = [], creator_avatar_url, num_deals_done, match_percent, onMessage, messaging, onInvite }) {
 
     const [expanded , setExpanded] = useState(false)
 
@@ -81,7 +81,7 @@ export default function CreatorCard({ username, bio, speciality_tags = [], creat
                 </div>
                 </div>
 
-                <button className="flex items-center gap-1 text-xs font-bold text-emerald-600 transition-all">
+                <button onClick={onInvite} disabled={!onInvite} className="flex items-center gap-1 text-xs font-bold text-emerald-600 transition-all disabled:opacity-40">
                 Invite <ChevronRight className="group-hover:translate-x-1 transition-all w-3.5 h-3.5" />
                 </button>
             </div>

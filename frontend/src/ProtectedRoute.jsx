@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useEffect } from "react";
 import { useAuth } from "./context/context";
 import { Outlet, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -19,14 +19,14 @@ export default function ProtectedRoute({Roles}){
         console.log(`user ${user}`)
 
         if(!user){
-            toast.error('You need to be logged in to access this page1!')
-            navigate('/login', {replace: true})
+             navigate('/login', {replace: true})
+            toast.error('You need to be logged in to access this page')
             return
         }
 
         if(Roles && !Roles.includes(role)){
-           toast.error('You do not have permission to access this page!')
             navigate('/login', {replace: true})
+           toast.error('You do not have permission to access this page') 
             return 
         }
 
@@ -46,7 +46,6 @@ export default function ProtectedRoute({Roles}){
         </div>
           )
         }
-
     return(
       <Outlet />
     )

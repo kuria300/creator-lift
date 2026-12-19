@@ -1,25 +1,38 @@
 import React, { useEffect } from 'react'
 import { useAuth } from '../../context/context'
 import { useState } from 'react'
-import { MessageSquare, ArrowUpRight, Calendar, DollarSign, Clock, LoaderCircle } from "lucide-react";
+import { formatCompactMoney, formatMoney } from '../../utilities/escrow'
+import { LoaderCircle } from "lucide-react";
+import DealsTable from '../../components/deals/DealsTable'
 import { CreatorDealsm } from '../../services/CreatorDeals'
-
-const btns = ['All Deals', 'active', 'completed', 'cancelled']
-
- const statusStyle = (status) => {
-    switch (status) {
-        case 'completed': return 'bg-green-50 text-green-600 border-green-100'
-        case 'cancelled': return 'bg-red-50 text-red-600 border-red-100'
-        default:          return 'bg-blue-50 text-blue-600 border-blue-100'  
-    }
-}
+import { startConversationFromDeal } from '../../services/Sockets/AcceptMessages'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'react-toastify'
 
 const DealsBrand = () => {
     const {user, loading}= useAuth()
 
-    const [active, setActive]= useState('All Deals')
     const [deal, setDeal]=useState([])
     const [dealLoading, setDealLoading] = useState(true)
+    const [openingDealId, setOpeningDealId] = useState(null)
+    const navigate = useNavigate()
+
+    // opens (or creates) the chat with the brand for this deal, same endpoint the brand side uses
+    const openDealChat = async (dealId) => {
+      if (openingDealId) return
+      setOpeningDealId(dealId)
+      try {
+        const res = await startConversationFromDeal({ deal_id: dealId })
+        const id = res?.data?.id
+        if (!id) throw new Error("No conversation id returned")
+        navigate(`/message?c=${id}`)
+      } catch (err) {
+        console.error(err)
+        toast.error("Could not open the chat. Please try again.")
+      } finally {
+        setOpeningDealId(null)
+      }
+    }
 
 
   useEffect(()=>{
@@ -43,14 +56,12 @@ const DealsBrand = () => {
   }, [user])
 
 
+ const totalEarned = deal.filter(d => d.status === 'completed').reduce((sum, d) => sum + parseFloat(d.agreed_price || 0), 0)
  const stats = [
         { label: 'Active Deals',  value: deal.filter(d => d.status === 'active').length,    color: 'text-blue-600'  },
         { label: 'Completed',     value: deal.filter(d => d.status === 'completed').length,  color: 'text-green-600' },
-        { label: 'Total Earned',  value: `Ksh.${deal.filter(d => d.status === 'completed').reduce((sum, d) => sum + parseFloat(d.agreed_price || 0), 0).toLocaleString()}`, color: 'text-gray-900' },
+        { label: 'Total Earned',  value: formatCompactMoney(totalEarned), title: formatMoney(totalEarned), color: 'text-gray-900' },
     ]
- 
-
-  const filteredCards = active === 'All Deals' ? deal : deal.filter((d)=> d.status === active)
 
   if (loading || dealLoading) return (
     <div className="flex items-center justify-center min-h-screen">
@@ -70,7 +81,7 @@ const DealsBrand = () => {
           Track active collaborations and deliverables in real time.
         </p>
 
-         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
+         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mt-6">
 
           {stats.map((item, index) => (
             <div
@@ -81,7 +92,7 @@ const DealsBrand = () => {
                 {item.label}
               </p>
 
-              <p className={`text-2xl font-extrabold ${item.color}`}>
+              <p className={`text-2xl font-extrabold ${item.color}`} title={item.title}>
                 {item.value}
               </p>
             </div>
@@ -90,89 +101,15 @@ const DealsBrand = () => {
         </section>
 
 
-        <section className='max-w-[1200px] mx-auto py-6 px-6 bg-gray-200/20'>
-          <div className="flex gap-4 flex-wrap mb-8">
-          {btns.map((btn)=>{
-            const isActive = active === btn
-
-            return(
-            <button
-             key={btn}
-              onClick={() => setActive(btn)}
-              className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wide ${
-              isActive ? "bg-gray-900 text-white" : "bg-white text-gray-500 border border-gray-200 hover:bg-gray-100"
-            }`}
-            >
-             {btn}
-            </button>
-            )
-           })}
-           </div>
-           
-            {filteredCards.length === 0 ? (
-               <p className="text-gray-400 text-sm">No deals found.</p>
-            ):(
-              <div className="space-y-4">
-            {filteredCards.map((d) => (
-              <div
-                key={d.id}
-                className="bg-white rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-all duration-300"
-              >
-                <div className="px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  
-                  {/* Left */}
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="text-xs font-bold text-blue-500 uppercase tracking-wider">
-                        {d.brand}
-                      </span>
-
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusStyle(d.status)}`}>
-                        {d.status}
-                      </span>
-
-                      {/* <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded-full text-[10px] font-bold flex items-center gap-1">
-                        <MessageSquare className="w-3 h-3" />
-                        {d.messages}
-                      </span> */}
-                      
-                    </div>
-
-                    <h3 className="font-bold text-gray-900 line-clamp-1">
-                      {d.title}
-                    </h3>
-                    <p className="text-sm text-gray-500 line-clamp-1 mt-1">{d.description}</p>
-                  </div>
-
-                  {/* Right */}
-                  <div className="flex items-center gap-6">
-                    <div className="text-right">
-                      <p className="text-xs text-gray-400">Due</p>
-                      <p className="text-sm font-bold text-gray-700">
-                          {new Date(d.deadline).toLocaleDateString()}
-                      </p>
-                    </div>
-
-                    <div className="text-right">
-                      <p className="text-xs text-gray-400">Budget</p>
-                      <p className="text-sm font-bold text-gray-900">Ksh.{d.agreed_price}</p>
-                    </div>
-
-                    <ArrowUpRight className="w-5 h-5 text-gray-300" />
-                  </div>
-                </div>
-
-                {/* Actions */}
-                {/* <div className="px-6 pb-5 pt-3 border-t border-gray-50 flex justify-end">
-                  <button className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white text-xs font-bold uppercase tracking-widest rounded-lg hover:bg-gray-800 transition">
-                    <MessageSquare className="w-4 h-4" />
-                    Message Brand
-                  </button>
-                </div> */}
-              </div>
-            ))}
-          </div>
-            )}
+        <section className='max-w-[1200px] mx-auto'>
+          <DealsTable
+            deals={deal}
+            role="creator"
+            counterpartLabel="Brand"
+            getCounterpart={(d) => d.brand}
+            onMessage={openDealChat}
+            openingId={openingDealId}
+          />
         </section>
         </section>
      </>

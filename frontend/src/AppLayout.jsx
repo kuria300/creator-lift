@@ -8,10 +8,10 @@ export default function AppLayout(){
       const {isOpen}= useAuth()
 
     return(
-    <div className="min-h-screen bg-gray-200/80">
+    <div className="min-h-screen bg-gray-200/80 overflow-x-hidden">
       <Navbar />
       <Sidebar />
-      <main className={`pt-20 transition-all duration-300 ${isOpen ? 'ml-96' : 'ml-20'} max-sm:ml-0`}>
+      <main className={`pt-20 transition-all duration-300 ${isOpen ? 'ml-64' : 'ml-20'} max-sm:ml-0`}>
         <Outlet />
 
     

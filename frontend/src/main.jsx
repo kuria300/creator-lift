@@ -7,11 +7,12 @@ import { GoogleOAuthProvider } from '@react-oauth/google';
 import AuthProvider from './context/context.jsx'
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
+import ToastIcon from './components/ui/ToastIcon.jsx'
 
 const clientId= import.meta.env.VITE_CLIENTID
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-  <ToastContainer position="top-right" theme="colored" limit={1} />
+  <ToastContainer position="top-right" theme="light" icon={ToastIcon} limit={1} />
     <BrowserRouter>
       <GoogleOAuthProvider clientId={clientId}>
         <AuthProvider>

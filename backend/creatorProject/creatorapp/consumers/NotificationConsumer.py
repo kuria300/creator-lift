@@ -1,7 +1,7 @@
 import json
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
-from ..models import Conversations, Messages, Notifications
+from ..models import Conversations, Messages, Notifications, NotificationPreference
 from django.db import transaction
 
 
@@ -14,7 +14,10 @@ def upsert_message_notification(conversation_id, user_id):
     If an unread notification already exists, reuse it
     instead of creating another one.
     
+    Returns None (no row written) when the user turned "New Message" off in notification settings.
     """
+    if not NotificationPreference.wants(user_id, 'new_message'):
+        return None
 
     notif, created= Notifications.objects.get_or_create(
         conversation_id=conversation_id, 
@@ -41,7 +44,7 @@ def upsert_message_notification(conversation_id, user_id):
 def mark_message_notifications_as_read(user_id):
     """ mark all message notifications as read for a user in a conversation also return the number of notifications marked as"""
     return (
-        Notifications.objects.filter( user_id=user_id, type="new_message",is_read=False).update(is_read=True)
+        Notifications.objects.filter(user_id=user_id, is_read=False).update(is_read=True)
     )
 
 

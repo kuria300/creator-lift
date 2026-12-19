@@ -8,8 +8,7 @@ import Integrations from "../../components/ui/Integrations";
 
 const menuItems = [
   { name: "Profile", icon: User },
-  // { name: "Notifications", icon: Bell },
-  { name: "Notifications", icon: CreditCard },
+  { name: "Notifications", icon: Bell },
   { name: "Security", icon: Shield },
   { name: "Integrations", icon: Link2 },
 ];
@@ -22,9 +21,9 @@ const Settings = () => {
 
   return (
     <>
-        <div className="min-h-screen bg-gray-100/50">
+        <div className="min-h-screen bg-gray-100/50 -mt-4"> {/* layout pads 80px under a 64px navbar; pull the white header up to meet it */}
            
-            <div className="bg-white border-b border-t-2 border-gray-100 px-6 py-8">
+            <div className="bg-white border-y border-gray-200 px-6 py-8"> {/* top border = the line under the navbar */}
               <div className="max-w-5xl mx-auto text-start">
                 <h1 className="text-3xl font-extrabold tracking-tight text-gray-900">
                   Settings

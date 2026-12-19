@@ -1,14 +1,19 @@
 
+import uuid
+from django.core.paginator import Paginator
+from django.db.models import Q
 from rest_framework.views import APIView
+from ..utils import ProposalOrdering
 from rest_framework.throttling import ScopedRateThrottle
 from ..permissions import IsBrand, IsCreator
 from rest_framework.throttling import ScopedRateThrottle
-from ..serializer import StartConversationSerializer, StartConvoFromProposalSerializer, StartConvoFromDealSerializer, CreateProposalSerializer
+from ..serializer import StartConversationSerializer, StartConvoFromProposalSerializer, StartConvoFromDealSerializer, CreateProposalSerializer, ProposalsBrandSerializer
 from ..models import Profiles, Proposals, Deals, Conversations, Requests
 from django.db import IntegrityError, transaction
 from rest_framework.response import Response
 from rest_framework import exceptions
-from ..chat_service import start_conversation
+from ..chat_service import start_conversation, save_chat_message, push_chat_message_live
+from ..notification_service import NotificationService
 from rest_framework import status
 
 class StartConversationView(APIView):
@@ -108,6 +113,9 @@ class CreateProposalView(APIView):
                     proposed_price=s.validated_data["proposed_price"],
                     delivery_days=s.validated_data["delivery_days"],
                 )
+                NotificationService.notify(
+                    brand_request.brand_id, 'new_proposal', 'New proposal',
+                    f'{request.user.username} sent a proposal on "{brand_request.title}"')
         except IntegrityError:
             raise exceptions.ValidationError({'detail': 'You already sent a proposal for this request'})
 
@@ -159,6 +167,10 @@ class AcceptProposalView(APIView):
                     # if a conversation exists we attach the deal to it
                     conv.deal = deal
                     conv.save(update_fields=['deal'])
+
+                NotificationService.notify(
+                    proposal.creator.usersdata_id, 'proposal_accepted', 'Proposal accepted',
+                    f'{request.user.username} accepted your proposal on "{proposal.request.title}". The deal has started.')
         except IntegrityError:
             raise exceptions.ValidationError({'detail': 'This proposal has already been accepted'})
 
@@ -174,8 +186,10 @@ class StartConvoFromDealView(APIView):
     a brand can fake a conversation with a creator if the deal is not valid or the brand is not the owner of the deal
 
     Without that ownership check, a brand could open chats through someone else's deals
+
+    the creator on the deal can open the same chat too (a deal always has both parties, so it reuses the one chat)
     """
-    permission_classes=[IsBrand]
+    permission_classes=[IsBrand | IsCreator]
     throttle_classes=[ScopedRateThrottle]
     throttle_scope= "start_chat"
 
@@ -190,11 +204,140 @@ class StartConvoFromDealView(APIView):
         except Deals.DoesNotExist:
             raise exceptions.NotFound('deal not found')
 
-        if deal.brand != request.user:
-            raise exceptions.PermissionDenied('You do not have permission to start a conversation for this deal')
         if deal.creator is None:
             raise exceptions.ValidationError('Deal does not have a valid creator')
+        if request.user.id not in (deal.brand_id, deal.creator.usersdata_id):
+            raise exceptions.PermissionDenied('You do not have permission to start a conversation for this deal')
 
-        conv, _ = start_conversation(request.user, deal.creator, proposal=deal.proposal, deal=deal)
+        conv, _ = start_conversation(deal.brand, deal.creator, proposal=deal.proposal, deal=deal)
         return Response({"data": {"id": str(conv.id)}}, status=status.HTTP_200_OK)
 
+
+class RejectProposalView(APIView):
+    """ the brand that owns the request declines a pending proposal (the creator can still send to other requests) """
+    permission_classes = [IsBrand]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "proposal_accept"
+
+    def post(self, request, proposal_id):
+        try:
+            proposal = Proposals.objects.select_related('request', 'creator').get(pk=proposal_id)
+        except Proposals.DoesNotExist:
+            raise exceptions.NotFound('proposal not found')
+
+        if proposal.request.brand_id != request.user.id:
+            raise exceptions.PermissionDenied('You do not have permission to decline this proposal')
+
+        # conditional update: two clicks (or decline racing accept) can't both win
+        updated = Proposals.objects.filter(pk=proposal.pk, status='pending').update(status='rejected')
+        if not updated:
+            proposal.refresh_from_db(fields=['status'])
+            raise exceptions.ValidationError({'detail': f'This proposal is already {proposal.status}'})
+
+        NotificationService.notify(
+            proposal.creator.usersdata_id, 'proposal_rejected', 'Proposal declined',
+            f'{request.user.username} declined your proposal on "{proposal.request.title}"')
+        return Response({"data": {"id": str(proposal.id), "status": "rejected"}}, status=status.HTTP_200_OK)
+
+
+class BrandProposalListView(APIView):
+    """
+    every proposal on the brand's own requests, pending first then newest.
+    optional filters: ?status=pending|accepted|rejected|withdrawn, ?request=<request uuid or exact title>,
+    ?q=<text> (case-insensitive match on the creator's username or the request title, max 100 chars).
+    without ?page the response is the full list {data}; with ?page (and optional ?page_size, default 10, max 50)
+    it is one page {data, count, page, page_size, total_pages}. A page past the end returns the last page.
+    """
+    permission_classes = [IsBrand]
+    DEFAULT_PAGE_SIZE = 10
+    MAX_PAGE_SIZE = 50
+
+    def get(self, request):
+        queryset = ProposalOrdering.pending_first(Proposals.objects.filter(request__brand=request.user)
+                    .select_related('request', 'creator__usersdata')
+                    .prefetch_related('request__tags__tag'))
+        status_filter = request.query_params.get('status')
+        if status_filter:
+            if status_filter not in dict(Proposals.STATUS_CHOICES):
+                raise exceptions.ValidationError({'status': 'Unknown proposal status'})
+            queryset = queryset.filter(status=status_filter)
+        request_filter = request.query_params.get('request')
+        if request_filter:
+            queryset = queryset.filter(self._request_lookup(request_filter))
+        search = (request.query_params.get('q') or '').strip()[:100]
+        if search:
+            queryset = queryset.filter(Q(creator__usersdata__username__icontains=search) | Q(request__title__icontains=search))
+
+        if 'page' not in request.query_params:
+            return Response({"data": ProposalsBrandSerializer(queryset, many=True).data}, status=status.HTTP_200_OK)
+
+        page_number = self._positive_int(request.query_params, 'page', None)
+        page_size = min(self._positive_int(request.query_params, 'page_size', self.DEFAULT_PAGE_SIZE), self.MAX_PAGE_SIZE)
+        paginator = Paginator(queryset, page_size)
+        page = paginator.get_page(page_number)  # clamps a page past the end to the last page
+        return Response({
+            "data": ProposalsBrandSerializer(page.object_list, many=True).data,
+            "count": paginator.count,
+            "page": page.number,
+            "page_size": page_size,
+            "total_pages": paginator.num_pages,
+        }, status=status.HTTP_200_OK)
+
+    @staticmethod
+    def _request_lookup(value):
+        # the dashboard links with the request id; older links used the title
+        try:
+            return Q(request_id=uuid.UUID(value))
+        except ValueError:
+            return Q(request__title=value)
+
+    @staticmethod
+    def _positive_int(params, name, default):
+        raw = params.get(name)
+        if raw in (None, '') and default is not None:
+            return default
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            raise exceptions.ValidationError({name: 'Must be a positive whole number'})
+        if value < 1:
+            raise exceptions.ValidationError({name: 'Must be a positive whole number'})
+        return value
+
+
+class InviteCreatorView(APIView):
+    """
+    brand invites a creator to send a proposal on one of its OPEN requests.
+    the invite is a normal chat message from the brand (same chat as "Message"), so it needs no new table:
+    saved + notification like the websocket path, then pushed live if the channel layer is up.
+    """
+    permission_classes = [IsBrand]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "start_chat"
+
+    def post(self, request, id):
+        s = StartConversationSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+
+        try:
+            brand_request = Requests.objects.get(pk=id, brand=request.user)
+        except Requests.DoesNotExist:
+            raise exceptions.NotFound('request not found')
+        if brand_request.status != 'open':
+            raise exceptions.ValidationError({'detail': 'You can only invite creators to an open request'})
+
+        try:
+            creator = Profiles.objects.select_related('usersdata').get(usersdata_id=s.validated_data['creator_id'])
+        except Profiles.DoesNotExist:
+            raise exceptions.NotFound('creator not found')
+        if Proposals.objects.filter(request=brand_request, creator=creator).exists():
+            raise exceptions.ValidationError({'detail': f'{creator.usersdata.username} already sent a proposal for this request'})
+
+        text = (f'Hi {creator.usersdata.username}, we would like you to send a proposal for our request '
+                f'"{brand_request.title}". You can find it on our brand page.')
+        with transaction.atomic():
+            conv, _ = start_conversation(request.user, creator)
+            msg, notification = save_chat_message(conv, request.user, text, creator.usersdata_id)
+
+        push_chat_message_live(conv, msg, notification, creator.usersdata_id)
+        return Response({"data": {"conversation_id": str(conv.id)}}, status=status.HTTP_201_CREATED)

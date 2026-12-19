@@ -3,23 +3,22 @@ import "../../App.css";
 import main from "../../assets/logos/main.png";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/context";
-import { Menu, X, MessageSquare, Bell, User, Tag, Zap, LogOut} from "lucide-react";
+import { Menu, MessageSquare, Bell, LogOut, User } from "lucide-react";
 import { useUnreadNotification } from "../../hooks/useUnreadNotifications";
+import NotificationList from "./NotificationList";
 
 const Navbar = () => {
-  const [isOpen, setIsOpen] = useState(false);
-  const { user, Logout, avatarUrl}= useAuth()
+  const { user, Logout, avatarUrl, mobileNavOpen, setMobileNavOpen, isOpen: sidebarOpen, togglesidebar }= useAuth()
+
+  // one toggle for every screen: phones (< sm, Tailwind 640px) open/close the slide-over, larger screens collapse/expand the sidebar
+  const toggleMenu = () => {
+    if (window.matchMedia('(min-width: 640px)').matches) togglesidebar()
+    else setMobileNavOpen((open) => !open)
+  }
    const [bellOpen, setBellOpen] = useState(false);
   const navigate = useNavigate()
 
-  const {count: unread, MarkAllRead }=useUnreadNotification(user?.id)
-
-  const navItems = [
-  { to: "/deal", icon: Tag, label: "Deals" },
-  { to: "/offer", icon: Zap, label: "Offers" },
-  { to: "/messages", icon: MessageSquare, label: "Messages" },
-  { to: "/profile", icon: User, label: "Profile" },
-];
+  const {count: unread, items: notifications, MarkAllRead, markRead }=useUnreadNotification(user?.id)
 
 const handleLogout = ()=>{
   Logout()
@@ -35,23 +34,35 @@ useEffect(()=>{
       <div className="relative flex items-center w-full h-full">
 
         {/* Logo */}
-        <span className="flex items-center gap-2 flex-shrink-0 ms-14">
+        <span className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 ms-2 sm:ms-5">
           <img
             src={main}
             alt="Logo"
-            className="size-12 object-contain rounded-3xl"
+            className="size-9 sm:size-12 object-contain rounded-3xl"
           />
 
-          <h1 className="font-semibold text-2xl text-gray-900">
+          {/* collapsed rail (w-20) is narrower than logo + heading, so on >= sm the heading hides with the sidebar labels */}
+          <h1 className={`font-semibold text-lg sm:text-2xl text-gray-900 whitespace-nowrap ${sidebarOpen ? "" : "sm:hidden"}`}>
             CreatorLift
           </h1>
         </span>
 
+        {/* sidebar toggle: next to the heading on phones; on >= sm it sits just right of the sidebar's edge and follows its width */}
+        <button
+          type="button"
+          onClick={toggleMenu}
+          aria-label="Toggle menu"
+          aria-expanded={mobileNavOpen || sidebarOpen}
+          className={`ms-1 sm:ms-2 p-1.5 sm:p-2 rounded-lg text-gray-600 hover:bg-gray-100 sm:absolute sm:top-1/2 sm:-translate-y-1/2 transition-[left] duration-300 ${sidebarOpen ? "sm:left-64" : "sm:left-20"}`}
+        >
+          <Menu className="w-5 h-5 sm:w-6 sm:h-6" />
+        </button>
+
 
         {/* Right Actions */}
-        <div className="ml-auto flex items-center gap-2 md:gap-3">
+        <div className="ml-auto flex items-center gap-0.5 sm:gap-2 md:gap-3">
           {/* Messages */}
-          <Link to="/message" className="p-2 hover:bg-gray-50 rounded-full relative transition-colors text-gray-500 hover:text-gray-900">
+          <Link to="/message" className="p-1.5 sm:p-2 hover:bg-gray-50 rounded-full relative transition-colors text-gray-500 hover:text-gray-900">
             <MessageSquare className="w-5 h-5" />
           </Link>
 
@@ -60,7 +71,7 @@ useEffect(()=>{
           <div className="relative">
             <button
               onClick={() => setBellOpen((o) => !o)}
-              className="relative p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-50 rounded-full transition-colors"
+              className="relative p-1.5 sm:p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-50 rounded-full transition-colors"
               aria-label={`Notifications${unread > 0 ? `, ${unread} unread` : ""}`}
             >
               <Bell className="w-5 h-5" />
@@ -72,7 +83,7 @@ useEffect(()=>{
             </button>
 
             {bellOpen && (
-              <div className="absolute right-0 mt-2 w-72 bg-white border border-gray-200 rounded-xl shadow-lg p-3 z-50">
+              <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-auto mt-2 sm:w-96 bg-white border border-gray-200 rounded-xl shadow-lg p-3 z-50">
                 <div className="flex items-center justify-between mb-2">
                   <h4 className="text-sm font-semibold text-gray-900">Notifications</h4>
                   <button
@@ -83,18 +94,14 @@ useEffect(()=>{
                     Mark all as read
                   </button>
                 </div>
-                <p className="text-sm text-gray-500">
-                  {unread > 0
-                    ? `You have ${unread} unread conversation${unread > 1 ? "s" : ""}.`
-                    : "No new Messages."}
-                </p>
-                <Link
-                  to="/message"
-                  onClick={() => setBellOpen(false)}
-                  className="block mt-3 text-sm text-blue-500 hover:underline"
-                >
-                  Go to messages
-                </Link>
+                <NotificationList
+                  items={notifications}
+                  onOpen={(note, to) => {
+                    if (!note.is_read) markRead(note.id)
+                    setBellOpen(false)
+                    navigate(to)
+                  }}
+                />
               </div>
             )}
           </div>
@@ -122,54 +129,14 @@ useEffect(()=>{
               {/* Logout */}
               <button
                 onClick={handleLogout}
-                className="p-2 text-gray-500 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors mr-6"
+                className="p-2 text-gray-500 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors mr-2 sm:mr-6"
                 title="Logout"
               >
                 <LogOut className="w-4 h-4" />
               </button>
             </div>
          )}
-
-          {/* Mobile Menu */}
-          <button
-            className="sm:hidden p-2 outline-none"
-            onClick={() => setIsOpen(!isOpen)}
-          >
-            {isOpen ? (
-              <X size={28} className="text-gray-400"/>
-            ) : (
-              <Menu size={28} className="text-gray-400"/>
-            )}
-
-          </button>
         </div>
-
-        {/* Mobile Dropdown */}
-        {isOpen && (
-      <nav className="md:hidden absolute top-16 left-0 right-0 bg-white border-2 border-outline-variant/40 p-6 z-50">
-
-        <ul className="flex flex-col gap-4">
-        {navItems.map(({ to, icon: Icon, label }, index) => (
-          <>
-            <li key={to}>
-              <Link
-                to={to}
-                className="flex items-center gap-x-3 p-2 text-gray-900 hover:bg-gray-300 rounded-xl transition-colors"
-              >
-                <Icon size={20} />
-                <span>{label}</span>
-              </Link>
-            </li>
-
-            {/* Add divider after Messages */}
-            {label === "Messages" && (
-              <li className="h-px bg-gray-200 my-2" />
-            )}
-          </>
-        ))}
-      </ul>
-      </nav>
-        )}
 
       </div>
 

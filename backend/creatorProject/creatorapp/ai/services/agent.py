@@ -9,8 +9,8 @@ import json
 from .llm import GeminiLLM
 from django.conf import settings
 from django.core.cache import caches
-from .prompts import get_system_prompt, get_support_prompt, get_onboarding_prompt
-from .tools import execute_tool, TOOLS
+from .prompts import get_system_prompt, get_support_prompt, get_onboarding_prompt, get_guest_prompt, get_role_context
+from .tools import AssistantTools
 from ...models import AIConversation, AIMessage
 from django.apps import apps
 from django.contrib.auth import get_user_model
@@ -50,12 +50,22 @@ class AIagent:
 
             history = self._get_history(conversation_id, conversation)
 
-            system_prompt = self._select_prompt(message, sender_id, is_new_conversation)
-            full_prompt = self._build_prompt(system_prompt, history, message)
+            user = self._get_user(sender_id)
+            # onboarding is for the user's first-ever assistant chat; "New chat" later must not re-onboard them
+            is_first_chat = is_new_conversation and not AIConversation.objects.filter(
+                user_id=sender_id).exclude(id=conversation.id).exists()
+            system_prompt = self._select_prompt(message, user, is_first_chat)
+            # tailor every prompt (onboarding, support, main) to the signed-in role: creator, brand or admin
+            role_context = get_role_context(getattr(user, 'role', None), getattr(user, 'username', None))
+            if role_context:
+                system_prompt = f"{system_prompt}\n\n{role_context}"
+            # tools run as this user, so they only ever see this user's deals, payments and disputes
+            tools = AssistantTools(user)
+            full_prompt = self._build_prompt(system_prompt, history, message, tools)
 
             llm_response = self.llm.generate(full_prompt)
 
-            final_reply = self._handle_tool_call(llm_response, full_prompt)
+            final_reply = self._handle_tool_call(llm_response, full_prompt, tools)
 
             AIMessage.objects.create(conversation=conversation, role="user", content=message)
             AIMessage.objects.create(conversation=conversation, role="model", content=final_reply)
@@ -69,33 +79,42 @@ class AIagent:
         except Exception as e:
             return {'success':False, "error":str(e)}
 
-    def _select_prompt(self, message, sender_id, is_new_conversation):
+    def handle_guest_message(self, message, history):
+        """
+        one reply for a visitor who isn't signed in: guest prompt, no tools, nothing saved to the database
+        (the caller keeps the short history in the cache). Raises if the LLM call fails.
+        """
+        parts = [f"[System]\n{get_guest_prompt()}\n\nReply in plain text."]
+        if history:
+            conversation = "\n".join(f"{turn['role']}: {turn['content']}" for turn in history)
+            parts.append(f"[Conversation so far]\n{conversation}")
+        parts.append(f"[New message]\n user: {message}")
+        return self.llm.generate("\n\n".join(parts), max_tokens=settings.GUEST_CHAT_MAX_TOKENS)
+
+    def _select_prompt(self, message, user, is_first_chat):
         """
         help select the most appropirate promt to use
         """
-        if is_new_conversation:
+        if is_first_chat:
             return get_onboarding_prompt()
         
         support_keys =("help", "support", "issue", "problem", "broken", "not working","error", "billing", "refund", "account", "cancel", "charge")
         if any(kw in message.lower() for kw in support_keys):
-            email = self._get_user_email(sender_id)
-            return get_support_prompt(email)
+            return get_support_prompt(getattr(user, 'email', None))
 
         return get_system_prompt()
 
-    def _get_user_email(self, sender_id):
-        """get user email"""
+    def _get_user(self, sender_id):
+        """the signed-in user (for role, username and email), or None if it no longer exists"""
+        User = get_user_model()
         try:
-            User= get_user_model()
-            user= User.objects.get(id=sender_id)
-
-            return getattr(user, 'email', None)
+            return User.objects.only('role', 'username', 'email').get(id=sender_id)
         except User.DoesNotExist:
             return None
 
 
 
-    def _handle_tool_call(self, llm_response, original_text):
+    def _handle_tool_call(self, llm_response, original_text, tools):
         """
         check if llm_response is plaintext if it is retrurn response as it is
 
@@ -104,22 +123,27 @@ class AIagent:
         """
 
         try:
-            parsed = json.loads(llm_response)
+            # Gemini often wraps the JSON in ```json fences; strip them or the raw JSON is shown to the user
+            text = (llm_response or "").strip()
+            if text.startswith("```"):
+                text = text.strip("`").removeprefix("json").strip()
+            parsed = json.loads(text)
 
-            if not parsed.get('tool_call'):
+            if not isinstance(parsed, dict) or not parsed.get('tool_call'):
                 return llm_response
             
             tool_name = parsed.get("tool")
             params= parsed.get("params", {})
 
-            tool_result = execute_tool(tool_name, params)
+            tool_result = tools.run(tool_name, params)
  
             # Feed result back to Gemini for a final human-readable reply
             followup_prompt = (
                 f"{original_text}\n\n"
                 f"[Tool result from {tool_name}]\n"
                 f"{json.dumps(tool_result)}\n\n"
-                f"Now give a helpful reply to the user based on this data."
+                f"Now give a helpful reply to the user based on this data. "
+                f"If it has a \"more_available\" note, list what was returned and then follow that note."
             )
  
             final_reply = self.llm.generate(followup_prompt)
@@ -164,7 +188,7 @@ class AIagent:
         key =f'history:{conversation_id}'
         history = memory_cache.set(key, history, timeout=HISTORY_TIMEOUT)
 
-    def _build_prompt(self, system_prompt, history, message):
+    def _build_prompt(self, system_prompt, history, message, tools):
         """
         assemble the full text and send to Gemini
 
@@ -188,16 +212,19 @@ class AIagent:
 
         """
 
-        tool_names= ','.join(TOOLS.keys())
-
         # the \n creates a new line \n\n creates a blank line
         
         parts = [
             f"[System]\n{system_prompt}\n\n"
-            f"You have access to these tools: {tool_names}\n"
+            f"You can read real platform data with these tools (they only return what this user may see):\n"
+            f"{tools.describe()}\n"
+            f"Use a tool whenever the user asks about their own deals, payments, disputes, requests, "
+            f"or wants to find creators, brands or offers. Never invent that data.\n"
             f"To call a tool respond ONLY with JSON:\n"
             f'{{"tool_call": true, "tool": "tool_name", "params": {{}}}}\n'
-            f"Otherwise reply normally as plain text."
+            f"Otherwise reply normally as plain text.\n"
+            f"The chat window has already greeted the user, so never open with a greeting, "
+            f"your own name or theirs; start with the answer."
         ]
 
         if history:

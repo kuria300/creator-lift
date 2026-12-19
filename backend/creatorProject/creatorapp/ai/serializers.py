@@ -25,3 +25,8 @@ class ChatOutputSerializer(serializers.Serializer):
     """
     reply= serializers.CharField()
     conversation_id = serializers.UUIDField()
+
+class GuestChatSerializer(serializers.Serializer):
+    """ POST /api/chat/guest from the public homepage: a short message plus the Turnstile token """
+    message         = serializers.CharField(min_length=1, max_length=500, trim_whitespace=True)
+    turnstile_token = serializers.CharField(required=False, allow_blank=True)

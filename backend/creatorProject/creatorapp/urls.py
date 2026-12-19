@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import auth_views, user_views, createor_views, api_view, avatar_views, brand_views, api_conv, api_messages
+from .views import deliverable_views, auth_views, user_views, createor_views, api_view, avatar_views, brand_views, api_conv, api_messages, payment_views, admin_views, engagement_views, contact_views
 
 urlpatterns=[
     path('', auth_views.homePage.as_view(), name='home'),
@@ -8,12 +8,15 @@ urlpatterns=[
     path('api/login', auth_views.normal_loginPage.as_view(), name='normal_login'),
     path('api/logout', auth_views.LogoutPage.as_view(), name='logout'),
     path('api/password/forgot', auth_views.ForgotPasswordView.as_view(), name='forgotpassword'),
-    path('api/password/reset', auth_views.ResetPasswordView.as_view(), name='resetpassword'),
+    path('api/contact', contact_views.ContactView.as_view(), name='contact'),
+path('api/username/available', auth_views.UsernameAvailableView.as_view(), name='username_available'),
+path('api/password/reset', auth_views.ResetPasswordView.as_view(), name='resetpassword'),
     path('profile', user_views.ProfilePage.as_view(), name='profile'),
     path('api/me', user_views.MeView.as_view(), name='storesession'),
     path('api/dashboard/creator', createor_views.creatorDashView.as_view(), name='creatordashboard'),
     path('api/deal/creator', createor_views.CreatorDealView.as_view(), name='dealviews'),
     path('api/chat', api_view.ChatView.as_view(), name='chatbot'),
+path('api/chat/guest', api_view.GuestChatView.as_view(), name='guestchat'),
     path('api/chat/history/', api_view.ChatHistoryView.as_view(), name='chathistory'),
     path('api/offers/creator', createor_views.CreatorOfferView.as_view(), name='offerviews'),
     # all offers
@@ -31,7 +34,9 @@ urlpatterns=[
     path('api/deal/brand', brand_views.BrandDealView.as_view(), name='branddealviews'),
     path('api/offer/brand', brand_views.OffersBrandView.as_view(), name='brandoffers'),
     path('api/request/brand', brand_views.BrandRequestView.as_view(), name='brandrequestcreate'),
+    path('api/request/<uuid:id>/cancel/', brand_views.CancelBrandRequestView.as_view(), name='brand-request-cancel'),
     path('api/creators', brand_views.CreatorBrandView.as_view(), name='creators'),
+    path('api/creators/matched/', brand_views.MatchedCreatorsView.as_view(), name='matched-creators'),
     path('api/offers/image-presign', avatar_views.OfferPresign.as_view(), name='offerimages'),
     path('api/offers/image', avatar_views.OfferSaveView.as_view(), name='offersaveimage'),
     #messages
@@ -40,11 +45,39 @@ urlpatterns=[
     path("api/conversations/from-deal/", api_conv.StartConvoFromDealView.as_view()),
     path("api/proposals/", api_conv.CreateProposalView.as_view(), name="proposal-create"),
     path("api/proposals/<uuid:proposal_id>/accept/", api_conv.AcceptProposalView.as_view(), name="proposal-detail"),
+    path("api/proposals/<uuid:proposal_id>/reject/", api_conv.RejectProposalView.as_view(), name="proposal-reject"),
+    path("api/proposals/brand/", api_conv.BrandProposalListView.as_view(), name="brand-proposals"),
+    path("api/requests/<uuid:id>/invite/", api_conv.InviteCreatorView.as_view(), name="request-invite"),
     path("api/conversations/<uuid:conversation_id>/messages/", api_messages.ConversationMessagesView.as_view(), name="conversation-messages"),
     path("api/conversations/mine/", api_messages.MyConversationsView.as_view(), name="my-conversations"),
     path('api/notifications/unread-count/', api_messages.UnreadNotificationsCountView.as_view(), name='unread-notification-count'),
+    path('api/notifications/', api_messages.NotificationListView.as_view(), name='notification-list'),
+    path('api/notifications/read/', api_messages.NotificationReadView.as_view(), name='notification-read'),
+    path('api/notifications/preferences/', engagement_views.NotificationPreferenceView.as_view(), name='notification-preferences'),
+    path('api/offers/<uuid:id>/enquire/', engagement_views.OfferEnquireView.as_view(), name='offer-enquire'),
+    path('api/works/mine/', engagement_views.MyWorksView.as_view(), name='my-works'),
     path('api/conversations/attachment-presign', avatar_views.messagesPresign.as_view()),
-    path('api/conversations/attachment-save', avatar_views.SaveAttachment.as_view())
+    path('api/conversations/attachment-save', avatar_views.SaveAttachment.as_view()),
 
     
+
+    # escrow (IntaSend)
+    path('api/deals/<uuid:id>/fund/', payment_views.FundDealView.as_view(), name='deal-fund'),
+    path('api/deals/<uuid:id>/payment-status/', payment_views.PaymentStatusView.as_view(), name='deal-payment-status'),
+    path('api/deals/<uuid:id>/approve/', payment_views.ApproveDealView.as_view(), name='deal-approve'),
+    path('api/deals/<uuid:id>/dispute/', payment_views.OpenDisputeView.as_view(), name='deal-dispute'),
+    path('api/deals/<uuid:deal_id>/deliverables/', deliverable_views.DealDeliverablesView.as_view(), name='deal-deliverables'),
+    path('api/deals/<uuid:deal_id>/deliverables/<uuid:deliverable_id>/', deliverable_views.DealDeliverableDetailView.as_view(), name='deal-deliverable-detail'),
+    path('api/deals/<uuid:deal_id>/deliverables/presign/', deliverable_views.DeliverablePresignView.as_view(), name='deal-deliverable-presign'),
+    path('api/payments/mine/', payment_views.MyPaymentsView.as_view(), name='my-payments'),
+    path('api/payments/intasend/webhook/', payment_views.IntaSendWebhookView.as_view(), name='intasend-webhook'),
+
+    # admin area
+    path('api/admin/escrows/', admin_views.AdminEscrowListView.as_view(), name='admin-escrows'),
+    path('api/admin/deals/<uuid:id>/release/', admin_views.AdminReleaseView.as_view(), name='admin-release'),
+    path('api/admin/deals/<uuid:id>/refund/', admin_views.AdminRefundView.as_view(), name='admin-refund'),
+    path('api/admin/disputes/', admin_views.AdminDisputeListView.as_view(), name='admin-disputes'),
+    path('api/admin/disputes/<uuid:id>/resolve/', admin_views.AdminResolveDisputeView.as_view(), name='admin-resolve-dispute'),
+    path('api/admin/payouts/', admin_views.AdminPayoutListView.as_view(), name='admin-payouts'),
+    path('api/admin/conversations/<uuid:conversation_id>/messages/', admin_views.AdminConversationMessagesView.as_view(), name='admin-conversation-messages'),
 ]

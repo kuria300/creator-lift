@@ -5,7 +5,7 @@ import { LoaderCircle, Plus } from "lucide-react";
 import { toast } from "react-toastify";
 import Modal from "./Modal";
 import TagInput from "./TagInput";
-import { CONTENT_TYPES, MAX_TAGS, RequestSchema } from "../../utilities/OfferSchema";
+import { CONTENT_TYPES, MAX_TAGS, PLATFORMS, RequestSchema } from "../../utilities/OfferSchema";
 import { createBrandRequest } from "../../services/brands/BrandDashboard";
 import { getAuthErrorMessage } from "../../utilities/authError";
 
@@ -17,12 +17,20 @@ const inputClass = (hasError) =>
     hasError ? "border-red-300 focus:ring-red-100" : "border-gray-200 focus:border-blue-300 focus:ring-blue-50"
   }`;
 
+// list fields (tags) nest as { "0": ["msg"] }, so dig until the first string
+const firstServerMessage = (value) => {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return firstServerMessage(value[0]);
+  if (value && typeof value === "object") return firstServerMessage(Object.values(value)[0]);
+  return "Invalid value.";
+};
+
 const FieldError = ({ error }) => (error ? <p className="mt-1 text-xs text-red-500">{error.message}</p> : null);
 
 export default function NewRequestModal({ open, onClose, onCreated }) {
   const [serverError, setServerError] = useState("");
 
-  const { register, control, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm({
+  const { register, control, handleSubmit, reset, setError, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(RequestSchema),
     mode: "onTouched",
     defaultValues,
@@ -44,6 +52,15 @@ export default function NewRequestModal({ open, onClose, onCreated }) {
       handleClose();
     } catch (err) {
       console.error(err);
+      // backend 400s: { error: "<first message>", details: { field: ["msg", ...] } } -> show each under its input
+      const details = err.response?.data?.details;
+      if (details && typeof details === "object") {
+        Object.entries(details).forEach(([field, messages]) => {
+          if (field in defaultValues) {
+            setError(field, { type: "server", message: firstServerMessage(messages) });
+          }
+        });
+      }
       setServerError(getAuthErrorMessage(err, "Could not post the request. Please try again."));
     }
   };
@@ -101,7 +118,12 @@ export default function NewRequestModal({ open, onClose, onCreated }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="request-platform" className={labelClass}>Platform (optional)</label>
-            <input id="request-platform" placeholder="Instagram, TikTok..." {...register("platform")} className={inputClass(errors.platform)} />
+            <select id="request-platform" {...register("platform")} className={inputClass(errors.platform)}>
+              <option value="">Any</option>
+              {PLATFORMS.map((platform) => (
+                <option key={platform.value} value={platform.value}>{platform.label}</option>
+              ))}
+            </select>
             <FieldError error={errors.platform} />
           </div>
           <div>

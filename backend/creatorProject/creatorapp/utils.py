@@ -3,6 +3,7 @@ from django.conf import settings
 from .models import OfferTags
 from rest_framework.response import Response
 from rest_framework.views import exception_handler
+from django.db.models import Case, IntegerField, Value, When
 
 #custom exception handler for rest framework
 def custom_exception_handler(exc, context):
@@ -16,9 +17,11 @@ def custom_exception_handler(exc, context):
     data = response.data
 
     if isinstance(data, dict) and "detail" in data:
-        message, details = str(data["detail"]), None      
+        message, details = str(data["detail"]), None
     else:
-        message, details = "Invalid input.", data         
+        # validation errors: surface the first real reason instead of a generic "Invalid input."
+        # details keeps the full per-field errors, so the response shape is unchanged
+        message, details = first_error_message(data) or "Invalid input.", data
 
     response.data = {
         "success": False,
@@ -27,6 +30,30 @@ def custom_exception_handler(exc, context):
     }
     return response
 
+
+
+def first_error_message(data, field=None):
+    """
+    DRF validation errors nest as {field: [msg, ...]} (or lists/dicts deeper for nested serializers).
+    Return the first message, prefixed with its field name so "This field is required." still makes sense.
+    """
+    if isinstance(data, dict):
+        for key, value in data.items():
+            name = None if key in ("non_field_errors", "detail") else key
+            message = first_error_message(value, name or field)
+            if message:
+                return message
+        return None
+    if isinstance(data, (list, tuple)):
+        for item in data:
+            message = first_error_message(item, field)
+            if message:
+                return message
+        return None
+    if data in (None, ""):
+        return None
+    text = str(data)
+    return f"{field.replace('_', ' ').capitalize()}: {text}" if field else text
 
 
 def verify_turnstile(token, remote_ip=None):
@@ -66,3 +93,23 @@ def get_or_create_tags(names):
             tag = OfferTags.objects.create(name=name)
         tags.append(tag)
     return tags
+
+
+class ProposalOrdering:
+    """ brand-side proposal lists: pending (still needs a reply) first, then newest first """
+
+    @staticmethod
+    def pending_first(queryset):
+        return queryset.order_by(
+            Case(When(status='pending', then=Value(0)), default=Value(1), output_field=IntegerField()),
+            '-created_at', 'id',
+        )
+
+
+def client_ip(request):
+    """
+    the visitor's IP as set by our own proxy. nginx overwrites X-Real-IP with the address it actually saw,
+    so a client can't fake it the way it can fake X-Forwarded-For. Falls back to the socket address
+    (correct when there is no proxy, e.g. tests and runserver).
+    """
+    return request.META.get(settings.TRUSTED_IP_HEADER) or request.META.get('REMOTE_ADDR')

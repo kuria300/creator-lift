@@ -1,16 +1,15 @@
-import Cookie from "js-cookie";
-
 const sockets = { chat: null, notifications: null };
 
 // 0 connecting, 1 open, 2 closing, 3 closed
 const isActive = (socket) => socket && socket.readyState <= 1;
 
-const connect = (name, path, token) => {
+// the browser attaches the HttpOnly access_token cookie to the handshake itself, so no token is read or sent here
+const connect = (name, path) => {
     const baseUrl = import.meta.env.VITE_SERVER_URL
         .replace(/^http/, "ws")
         .replace(/\/$/, "");
 
-    const socket = new WebSocket(`${baseUrl}${path}?token=${token}`);
+    const socket = new WebSocket(`${baseUrl}${path}`);
     sockets[name] = socket;
 
     socket.onopen = () => console.log(`${name} socket connected`);
@@ -21,15 +20,11 @@ const connect = (name, path, token) => {
     };
 };
 
+// call only once the user is known to be signed in (useAuthSocket waits for /api/me); a missing or expired
+// cookie means the server closes the socket
 export const singletonSockets = () => {
-    const token = Cookie.get("access_token");
-
-    if (!token) {
-        throw new Error("No access token found in cookies.");
-    }
-
-    if (!isActive(sockets.chat)) connect("chat", "/ws/chat/", token);
-    if (!isActive(sockets.notifications)) connect("notifications", "/ws/notifications/", token);
+    if (!isActive(sockets.chat)) connect("chat", "/ws/chat/");
+    if (!isActive(sockets.notifications)) connect("notifications", "/ws/notifications/");
 
     return { chatSocket: sockets.chat, notificationSocket: sockets.notifications };
 };

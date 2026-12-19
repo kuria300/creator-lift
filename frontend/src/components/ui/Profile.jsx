@@ -7,7 +7,9 @@ import axios from "axios";
 import { AvaterUpload } from "../../services/AvataerUser";
 
 export default function Profile() {
-  const {updateAvatar, avatarUrl, setAvater} = useAuth()
+  const {updateAvatar, avatarUrl, setAvater, role} = useAuth()
+  // admins have no specialities or social accounts, so those sections, checks and fields are skipped
+  const isAdmin = role === "admin"
   const [data, setData] = useState(null);
   const [loadingData, setLoadingData] = useState(true);
   const [errors, setErrors] = useState({}); 
@@ -143,15 +145,17 @@ export default function Profile() {
       newErrors.bio = "Bio must be under 500 characters";
     }
 
-    if (specialties.length === 0) {
-      newErrors.specialties = "Pick at least one speciality";
-    } else if (specialties.length > 5) {
-      newErrors.specialties = "You can only select up to 5 specialties";
-    }
+    if (!isAdmin) {
+      if (specialties.length === 0) {
+        newErrors.specialties = "Pick at least one speciality";
+      } else if (specialties.length > 5) {
+        newErrors.specialties = "You can only select up to 5 specialties";
+      }
 
-    for (const [platform, url] of Object.entries(socials)) {
-      if (url.trim().length > 0 && !urlRegEx.test(url)) {
-        newErrors[platform] = `Invalid ${platform} URL; must start with http:// or https://`;
+      for (const [platform, url] of Object.entries(socials)) {
+        if (url.trim().length > 0 && !urlRegEx.test(url)) {
+          newErrors[platform] = `Invalid ${platform} URL; must start with http:// or https://`;
+        }
       }
     }
 
@@ -168,10 +172,12 @@ export default function Profile() {
         username,
         email,
         bio,
-        speciality_data: specialties,
-        tiktok_url: socials.TikTok,
-        instagram_url: socials.Instagram,
-        youtube_url: socials.YouTube,
+        ...(!isAdmin && {
+          speciality_data: specialties,
+          tiktok_url: socials.TikTok,
+          instagram_url: socials.Instagram,
+          youtube_url: socials.YouTube,
+        }),
       });
 
       setUsername(updated.username_profile ?? "");
@@ -307,6 +313,7 @@ export default function Profile() {
         </div>
 
         {/* Specialties */}
+        {!isAdmin && (
         <div>
           <label className="mb-3 block text-xs font-semibold uppercase tracking-wider text-gray-500">
             Specialties <span className="text-gray-400 normal-case">({specialties.length}/5 selected)</span>
@@ -370,7 +377,10 @@ export default function Profile() {
           )}
         </div>
 
+        )}
+
         {/* Social Accounts */}
+        {!isAdmin && (
         <div>
           <h3 className="mb-5 text-lg font-semibold text-gray-900">Social Accounts</h3>
 
@@ -395,6 +405,7 @@ export default function Profile() {
             ))}
           </div>
         </div>
+        )}
 
         {/* Footer */}
         <div className="border-t-2 border-gray-100 pt-8">

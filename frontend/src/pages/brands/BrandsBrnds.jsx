@@ -1,19 +1,16 @@
-import { ChevronRight, LoaderCircle, MapPin, Search, Sparkles } from "lucide-react";
+import { LoaderCircle, Search } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom"; 
 import CreatorCard from "../../components/ui/CreatorCard";
-import { dummyCreators } from "../../components/data/Creators"
+import SpecialityFilter from "../../components/ui/SpecialityFilter";
+import InviteCreatorModal from "../../components/ui/InviteCreatorModal";
 import { useAuth } from "../../context/context";
 import { fetchCreators } from "../../services/brands/BrandDashboard";
 import { startConversation } from "../../services/Sockets/AcceptMessages";
+import { fetchSP } from "../../services/CreatorDashboard";
 import { toast } from "react-toastify"
 
 const PAGE_SIZE = 9
-const check_btn = [
-  'All', 'Beauty', 'Lifestyle', 'Food', 'Travel', 'Tech', 'Agriculture', 'Gamings',
-  'Fitness', 'Health', 'Fashion', 'Comedy', 'Entertainment','sports', 'Business',
-  'Video', 'Photography', 'UGC', 'Editorial', 'Review', 'livestream', 'music', 'family', 'Parenting'
-]
 export default function BrandsBrnds(){
     const { user, loading} = useAuth()
 const navigate = useNavigate()
@@ -22,13 +19,24 @@ const [page, setPage] =useState(1)
 const [creatorLoading, setCreatorLoading]= useState(true)
 const [dataCreators, setDataCreators] = useState([])
 const [messagingId, setMessagingId] = useState(null)
+const [inviting, setInviting] = useState(null) // { id, name } of the creator being invited
+const [specialities, setSpecialities] = useState([]) // the real speciality list from the API (same names creators pick)
+const [search, setSearch] = useState('')
 
-const filteredCreators = check === 'All' ? dataCreators : dataCreators.filter((creator)=> creator.speciality_tags.includes(check))
+// how many loaded creators carry each speciality; tags with creators come first (most first), then the rest A-Z
+const tagCounts = dataCreators.reduce((acc, creator) => {
+  for (const tag of creator.speciality_tags ?? []) acc[tag] = (acc[tag] ?? 0) + 1
+  return acc
+}, {})
+const tags = [...specialities].sort((a, b) => (tagCounts[b] ?? 0) - (tagCounts[a] ?? 0) || a.localeCompare(b))
+
+const needle = search.trim().toLowerCase()
+const filteredCreators = dataCreators
+  .filter((creator) => check === 'All' || (creator.speciality_tags ?? []).includes(check))
+  .filter((creator) => !needle || [creator.username, creator.bio, ...(creator.speciality_tags ?? [])].some((v) => (v ?? '').toLowerCase().includes(needle)))
 
 const totalPages = Math.ceil(filteredCreators.length/ PAGE_SIZE)
-
 const startIndex = (page - 1) * PAGE_SIZE;
-
 const visibleCreators = filteredCreators.slice(startIndex, startIndex + PAGE_SIZE)
 
   const handleCategoryClick = (btn) => {
@@ -71,6 +79,10 @@ const visibleCreators = filteredCreators.slice(startIndex, startIndex + PAGE_SIZ
     }
 
     listCreators()
+    // chips use the real speciality names; if this fails the chips fall back to tags found on the creators
+    fetchSP()
+      .then((names) => setSpecialities(names ?? []))
+      .catch((err) => console.error(err))
   }, [user])
 
     if (loading || creatorLoading) return (
@@ -93,31 +105,27 @@ const visibleCreators = filteredCreators.slice(startIndex, startIndex + PAGE_SIZ
             <div className='relative max-w-xl w-full'>
                 <Search className='w-6 h-6 absolute left-4 top-4 text-gray-400' />
                 <input 
-                type='text'
+                type='search'
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+                aria-label="Search creators"
                 placeholder='Search Creators, Categories, Tags...'
                 className="w-full pl-14 py-4 bg-white border border-gray-200 rounded-xl text-[12px] outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-50 transition-colors duration-150"
                 />
             </div>
-            <div className='flex flex-wrap items-center gap-2'>
-                {check_btn.map((btn) => (
-                <button
-                    key={btn}
-                    onClick={() => handleCategoryClick(btn)}
-                    className={`px-4 py-3 rounded-xl text-sm font-bold tracking-wide transition-colors ${
-                    check === btn 
-                        ? "bg-gray-900 text-white" 
-                        : "bg-white text-gray-500 border border-gray-200 hover:bg-gray-50"
-                    }`}
-                >
-                    {btn}
-                </button>
-                ))}
-            </div>
+            {/* most-used tags in one short row; "More" opens every speciality grouped by theme */}
+            <SpecialityFilter
+              tags={tags.length ? tags : Object.keys(tagCounts).sort()}
+              counts={tagCounts}
+              total={dataCreators.length}
+              active={check}
+              onChange={handleCategoryClick}
+            />
             </div>
 
             <div className="max-w-[1200px] mx-auto py-10">
                 {visibleCreators.length === 0 ? (
-                  <p className="text-center text-gray-400 py-20">No creators match this tag.</p>
+                  <p className="text-center text-gray-400 py-20">{needle ? `No creators match "${search.trim()}".` : "No creators match this tag."}</p>
                 ) : ( 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                   {visibleCreators.map((creator)=>(
@@ -126,6 +134,7 @@ const visibleCreators = filteredCreators.slice(startIndex, startIndex + PAGE_SIZ
                       {...creator}
                       onMessage={() => handleMessage(creator)}  
                       messaging={messagingId === creator.id} 
+                      onInvite={() => setInviting({ id: creator.id, name: creator.username })}
                     />
                   ))}
                 </div>
@@ -155,6 +164,7 @@ const visibleCreators = filteredCreators.slice(startIndex, startIndex + PAGE_SIZ
                 </div>
             </div>
         </section>
+        <InviteCreatorModal creator={inviting} onClose={() => setInviting(null)} />
         </section>
     )
 }

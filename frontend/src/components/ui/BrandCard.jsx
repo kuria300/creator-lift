@@ -29,7 +29,7 @@ export default function BrandCard({ username, brand_avatarUrl, bio, speciality_t
 
         <div className="absolute bottom-3 left-4">
           <p className="text-white font-extrabold text-sm drop-shadow">{username}</p>
-          <p className="text-white/80 text-[11px]">{speciality_tags.join(", ")}</p>
+          <p className="text-white/80 text-[11px] truncate">{speciality_tags.join(", ")}</p>
         </div>
       </div>
 
@@ -53,7 +53,7 @@ export default function BrandCard({ username, brand_avatarUrl, bio, speciality_t
         </div>
 
         <div className="flex flex-wrap gap-1.5 mt-auto">
-          {speciality_tags.map((tag) => (
+          {speciality_tags.slice(0, 3).map((tag) => (
             <span
               key={tag}
               className="px-2 py-0.5 bg-gray-50 text-gray-400 text-[10px] font-bold uppercase tracking-wide rounded-md border border-gray-100"

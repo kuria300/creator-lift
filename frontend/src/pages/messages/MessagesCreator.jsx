@@ -1,6 +1,6 @@
 import { Paperclip, Search, ChevronLeft, Ellipsis, Send, MessageCircle, X, LoaderCircle, FileText, Download } from "lucide-react"
 import { useState, useEffect, useRef } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useSearchParams, useNavigate } from "react-router-dom"
 import { toast } from "react-toastify"
 import { useAuth } from "../../context/context"
 import { singletonSockets } from "../../lib/Socket"
@@ -9,6 +9,7 @@ import { fetchConversationMessages } from "../../services/Sockets/Convmessages"
 import { attchmentUpload, saveAttchment } from "../../services/AvataerUser"
 import axios from "axios"
 import { formatTime, formatDayLabel, formatListTime, isSameDay } from "../../utilities/chatDate"
+import ChatAvatar from "../../components/ui/ChatAvatar"
 
 const AVATARS = [
   "bg-emerald-100 text-emerald-700",
@@ -50,6 +51,9 @@ const toConversation = (c) => {
     message: c.last_message ?? "say hello",
     unread: c.unread_count ?? 0,
     avatar: avatarFor(c.id),
+    avatarUrl: c.other_avatar_url || null,
+    dealId: c.deal_id ?? null,
+    brandId: c.brand_id ?? null,
   }
 }
 // Works for both REST messages and websocket messages
@@ -70,6 +74,8 @@ const toMessage = (m, myId) => {
 
 const MessagesCreator = () => {
   const { user } = useAuth()
+  const navigate = useNavigate()
+  const [menuOpen, setMenuOpen] = useState(false) // chat header "..." menu
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [conversations, setConversations] = useState([])
@@ -121,6 +127,9 @@ const MessagesCreator = () => {
   try {
     const list = await fetchConversations()
     setConversations(list.map(toConversation))
+    // open the top (most recent) chat by default; a chat picked via ?c= or a click is kept.
+    // phones keep showing the list (showChat untouched) and just have it pre-selected
+    if (list.length > 0) setActive((current) => current ?? String(list[0].id))
   } catch {
     toast.error("Could not load conversations")
   } finally {
@@ -267,10 +276,10 @@ useEffect(() => {
       const { attachment_url, attachment_type, attachment_size }= await saveAttchment(key)
      
       return { attachment_url, attachment_type, attachment_size }
-
     }catch(err){
-      toast.error(err.message || "Failed to upload photo");
-    } 
+      // let handleSend stop the send and keep the file selected
+      throw new Error(err.message || "Failed to upload the file")
+    }
     }
 
   // Scroll to the newest message
@@ -361,9 +370,7 @@ useEffect(() => {
                 }}
                 className={`w-full text-left py-4 px-4 transition-colors duration-200 flex gap-3 hover:bg-blue-100/80
                   ${active === conversation.id ? 'bg-blue-100/60' : 'bg-gray-100'}`}>
-                <div className={`w-10 h-10 rounded-full items-center justify-center font-bold text-sm shrink-0 flex ${conversation.avatar}`}>
-                  {conversation.initials}
-                </div>
+                <ChatAvatar conversation={conversation} className="w-10 h-10 text-sm" />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between mb-0.5">
                     <span className="text-sm font-bold text-gray-900 truncate">
@@ -408,9 +415,7 @@ useEffect(() => {
                   <ChevronLeft className="w-5 h-5 text-gray-500" />
                 </button>
 
-                <div className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold ${activeConversation.avatar}`}>
-                  {activeConversation.initials}
-                </div>
+                <ChatAvatar conversation={activeConversation} className="w-9 h-9 text-sm" />
 
                 <div className="flex-1 min-w-0">
                   <h3 className="font-bold text-gray-900 text-sm">
@@ -421,9 +426,32 @@ useEffect(() => {
                   </p>
                 </div>
 
-                <button className="p-2 hover:bg-gray-50 rounded-lg">
-                  <Ellipsis className="w-5 h-5 text-gray-400" />
-                </button>
+                <div className="relative">
+                  <button onClick={() => setMenuOpen((o) => !o)} aria-label="Conversation options" aria-expanded={menuOpen} className="p-2 hover:bg-gray-50 rounded-lg">
+                    <Ellipsis className="w-5 h-5 text-gray-400" />
+                  </button>
+                  {menuOpen && (
+                    <>
+                      {/* transparent backdrop: a click anywhere else closes the menu */}
+                      <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+                      <div role="menu" className="absolute right-0 mt-2 w-48 z-20 bg-white border border-gray-100 rounded-xl shadow-lg py-1">
+                        <button role="menuitem" onClick={() => { setMenuOpen(false); markRead(activeConversation.id) }} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">
+                          Mark as read
+                        </button>
+                        {activeConversation.dealId && (
+                          <button role="menuitem" onClick={() => { setMenuOpen(false); navigate("/deal") }} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">
+                            View deal
+                          </button>
+                        )}
+                        {activeConversation.brandId && (
+                          <button role="menuitem" onClick={() => { setMenuOpen(false); navigate(`/browse/${activeConversation.brandId}`) }} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">
+                            View brand profile
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
 
               <div className="flex-1 overflow-y-auto px-6 py-6 space-y-4 bg-gray-200/60">
@@ -448,9 +476,7 @@ useEffect(() => {
                   <div className={`flex gap-3 ${message.sender === "me" ? "flex-row-reverse" : "flex-row"} `}>
 
                     {message.sender === "other" && (
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 mt-1 ${activeConversation.avatar}`}>
-                        {activeConversation.initials}
-                      </div>
+                      <ChatAvatar conversation={activeConversation} className="w-8 h-8 text-xs mt-1" />
                     )}
 
                     <div className={`max-w-[70%] px-4 py-3 rounded-2xl text-sm leading-relaxed

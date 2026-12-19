@@ -6,3 +6,4 @@ backend/creatorProject/creatorProject/.env
 .env
 *.sqlite3
 venv/
+docs/
