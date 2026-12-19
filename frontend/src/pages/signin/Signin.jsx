@@ -1,9 +1,8 @@
-import { useState, useRef } from 'react'
-import { Mail, MailOpen, LockKeyhole, KeyIcon, RefreshCcw, Check, LoaderCircle } from 'lucide-react'
+import { useState, useRef, useEffect } from 'react'
+import { Mail, MailOpen, LockKeyhole, KeyIcon, RefreshCcw, Check, LoaderCircle, ArrowLeftIcon, CircleAlert } from 'lucide-react'
 import '../../App.css'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/context'
-import { v4 as uuidv4 } from 'uuid'
 import { toast } from 'react-toastify'
 import axios from 'axios'
 import { Turnstile } from '@marsidev/react-turnstile'
@@ -11,10 +10,8 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { SignupSchema } from '../../utilities/AuthSchema'
 import { getAuthErrorMessage } from '../../utilities/authError'
+import { suggestUsername, baseFromEmail } from '../../utilities/username'
 
-// the backend requires usernames to start with a letter, so prefix one to the random part
-const generatedUsername = () =>
-  'u' + uuidv4().replace(/-/g, '').slice(0, 9)
 
 const inputClass = `w-full placeholder:text-slate-400 text-sm rounded-lg px-6 py-2
                        border border-gray-300 outline-none text-slate-800 pr-3  focus:border-blue-300 focus:ring-2 focus:ring-blue-300 transition-colors`
@@ -36,17 +33,62 @@ const Signin = () => {
   const { role }    = useParams()
   const navigate =useNavigate()
 
-  const { register, handleSubmit, setValue, formState: { errors, isSubmitting } } = useForm({
+  const { register, handleSubmit, setValue, setError, watch, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(SignupSchema),
     mode: 'onTouched',
-    defaultValues: { username: generatedUsername(), email: '', password: '', confirmPassword: '' }
+    defaultValues: { username: suggestUsername({ role }), email: '', password: '', confirmPassword: '' }
   })
+
+  // once the user types their own username we never replace it; refresh hands control back to suggestions
+  const usernameEdited = useRef(false)
+  const retries = useRef(0)  // taken suggestions replaced in a row, so a crowded name can't loop forever
+  const [checkingName, setCheckingName] = useState(false)
+  const email = watch('email')
+  const username = watch('username')
+
+  const suggest = () => setValue('username', suggestUsername({ email, role }), { shouldValidate: true })
 
   const handleRefresh = () => {
     setSpinning(true)
-    setValue('username', generatedUsername(), { shouldValidate: true })
+    usernameEdited.current = false
+    retries.current = 0
+    suggest()
     setTimeout(() => setSpinning(false), 500)
   }
+
+  // as the email is typed, build the suggestion from it (wanjiku.kamau@… -> WanjikuK27)
+  useEffect(() => {
+    if (usernameEdited.current || !baseFromEmail(email)) return
+    const t = setTimeout(() => { retries.current = 0; suggest() }, 400)
+    return () => clearTimeout(t)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- suggest reads the same email/role
+  }, [email])
+
+  // ask the server whether the name is free; a taken suggestion is swapped quietly, a taken typed name is flagged
+  useEffect(() => {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{4,14}$/.test(username || '')) return
+    let cancelled = false
+    const t = setTimeout(async () => {
+      setCheckingName(true)
+      try {
+        const { data } = await axios.get('http://localhost/api/username/available', { params: { username } })
+        if (cancelled || data.available) return
+        if (!usernameEdited.current && retries.current < 5) {
+          retries.current += 1
+          suggest()
+        } else {
+          setError('username', { type: 'taken', message: 'That username is taken. Try another.' })
+        }
+      } catch (err) {
+        // the check is a convenience; signup still rejects a taken name, so a failed check just stays quiet
+        console.error(err)
+      } finally {
+        if (!cancelled) setCheckingName(false)
+      }
+    }, 400)
+    return () => { cancelled = true; clearTimeout(t) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the name changes
+  }, [username])
 
   const handleLoginG = () => {
     try {
@@ -83,13 +125,23 @@ const Signin = () => {
 
   return (
     <div className='flex w-full min-h-screen'>
-    <div className="max-sm:hidden flex-1 bg-gray-900"></div>
-     <div className='flex-1 flex justify-center items-center flex-col'>
+    <div className="max-sm:hidden relative flex-1 min-h-screen">
+      <div className="absolute inset-0 bg-[url(/pexels-cottonbro-6878172.jpg)] bg-cover bg-center bg-no-repeat" />
+      <div className="absolute inset-0 bg-black/50" />
+    </div>
+     <div className='flex-1 flex justify-center items-center flex-col px-5 py-10 sm:px-8'>
       <form className="w-full max-w-[400px] bg-white flex flex-col" onSubmit={(e) => handleSubmit(onSubmit)(e)} noValidate>
+
+        <Link to='/choose-role' className='group mb-4 transition-all flex items-center gap-1 text-sm'>
+          <ArrowLeftIcon size={14} className='transition-transform duration-200 group-hover:text-blue-500 group-hover:-translate-x-1'/>
+          <span className='transition-transform duration-200 group-hover:text-blue-500'>Choose role</span>
+        </Link>
 
         {/* Header */}
         <div className="flex flex-col justify-start gap-1 mb-6">
-          <h1 className="font-semibold text-2xl text-slate-800">Create your creator Account</h1>
+          <h1 className="font-semibold text-xl sm:text-2xl text-slate-800">
+            {role === 'brand' ? 'Create your brand account' : 'Create your creator account'}
+          </h1>
           <p className='text-sm text-gray-500'>Just a few details to get started.</p>
         </div>
 
@@ -117,7 +169,7 @@ const Signin = () => {
 
         {/* Errors */}
         {serverError && (
-          <p className="text-xs text-red-500 bg-red-50 border border-red-200 rounded-md px-3 py-2 mb-3">
+          <p className="text-xs text-red-500 mb-3">
             {serverError}
           </p>
         )}
@@ -134,7 +186,10 @@ const Signin = () => {
                 : 'border-green-400'
             }`}
             placeholder="Username"
-            {...register('username', { onBlur: () => setUsernameFocus(false) })}
+            {...register('username', {
+              onBlur: () => setUsernameFocus(false),
+              onChange: () => { usernameEdited.current = true },
+            })}
             onFocus={() => setUsernameFocus(true)}
           />
 
@@ -146,6 +201,10 @@ const Signin = () => {
               onMouseDown={(e) => { e.preventDefault(); handleRefresh(); }}
               className="input-regenerate cursor-pointer"
             />
+          ) : checkingName ? (
+            <LoaderCircle className="absolute right-3 top-2.5 h-4 w-4 text-slate-400 animate-spin pointer-events-none" />
+          ) : errors.username ? (
+            <CircleAlert className="absolute right-3 top-2.5 h-4 w-4 text-red-500 pointer-events-none" />
           ) : (
             <Check className="input-check" />
           )}
@@ -155,8 +214,8 @@ const Signin = () => {
           )}
 
           <ul className="mt-1 ml-3 text-[11px] text-slate-400 list-disc list-inside space-y-0.5">
-            <li>Your username is auto-generated.</li>
-            <li>Click the refresh icon to generate a new one.</li>
+            <li>We suggest one from your email as you type it.</li>
+            <li>Click the refresh icon for another suggestion.</li>
             <li>You can edit it manually if you want.</li>
           </ul>
         </div>

@@ -4,6 +4,7 @@ import re
 from django.shortcuts import render
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError  # 400s go through custom_exception_handler: {success, error, details}
 from rest_framework import status
 from django.conf import settings
 from ..serializer import Userserializer, Goggleserializer, ForgotPasswordSerializer, ResetPasswordSerializer
@@ -18,8 +19,9 @@ from django.contrib.auth import get_user_model
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from creatorapp.authentication.authentication import JWTAuthentication
 from ..models import Profiles
-from ..utils import verify_turnstile
+from ..utils import verify_turnstile, client_ip
 from ..authentication.helper import set_auth_cookie
+from ..usernames import Usernames
 
 User = get_user_model() #referrrence the currently active usermodel in auth_user_model in settings.py
 authentication= JWTAuthentication()
@@ -51,12 +53,7 @@ class normal_loginPage(APIView):
         if 'email' not in data or 'password' not in data:
             return Response({'error':'All fields are required'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # get real ip address from server asgi as we are using a low level approach it captures ip address of client passed from proxy in forwarded or real ip
-        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            remote_ip= x_forwarded_for.split(',')[-1].strip()
-        else:
-            remote_ip=request.META.get("REMOTE_ADDR")
+        remote_ip = client_ip(request)  # trusted X-Real-IP from nginx, not the spoofable X-Forwarded-For
 
         if not verify_turnstile(data.get('turnstile_token'), remote_ip):
             return Response({'error': 'Verification failed'}, status=400)
@@ -93,11 +90,7 @@ class RegisterPage(APIView):
         if 'email' not in data or 'password' not in data or 'role' not in data:
             return Response({'error':'All fields are required'}, status=status.HTTP_400_BAD_REQUEST)
         
-        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            remote_ip= x_forwarded_for.split(',')[-1].strip()
-        else:
-            remote_ip=request.META.get("REMOTE_ADDR")
+        remote_ip = client_ip(request)  # trusted X-Real-IP from nginx, not the spoofable X-Forwarded-For
 
         if not verify_turnstile(data.get('turnstile_token'), remote_ip):
             return Response({'error': 'Verification failed'}, status=400)
@@ -106,7 +99,6 @@ class RegisterPage(APIView):
 
         # serializer.is_valid(raise_exception=True):  for custom_exeception_handler
         if serializer.is_valid():
-            print(serializer.validated_data)
             user_obj=serializer.save()
             # print(mock) creates a user object
 
@@ -120,7 +112,7 @@ class RegisterPage(APIView):
 
             return response
    
-        return Response({'error':serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        raise ValidationError(serializer.errors)
 
 
 logger = logging.getLogger(__name__)
@@ -141,18 +133,14 @@ class ForgotPasswordView(APIView):
     throttle_scope = 'password_forgot'
 
     def post(self, request):
-        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            remote_ip= x_forwarded_for.split(',')[-1].strip()
-        else:
-            remote_ip=request.META.get("REMOTE_ADDR")
+        remote_ip = client_ip(request)  # trusted X-Real-IP from nginx, not the spoofable X-Forwarded-For
 
         if not verify_turnstile(request.data.get('turnstile_token'), remote_ip):
             return Response({'error': 'Verification failed'}, status=400)
 
         serializer = ForgotPasswordSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response({'error': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+            raise ValidationError(serializer.errors)
 
         user = User.objects.filter(email__iexact=serializer.validated_data['email']).first()
 
@@ -182,6 +170,26 @@ class ForgotPasswordView(APIView):
         return Response({'message': FORGOT_PASSWORD_MESSAGE}, status=status.HTTP_200_OK)
 
 
+class UsernameAvailableView(APIView):
+    """
+    GET /api/username/available?username=WanjikuK27 -> {available, reason}
+    lets the signup page check a suggestion before the form is sent. Usernames are shown publicly on
+    profiles anyway, so saying one is taken reveals nothing private; the throttle stops bulk scraping.
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'username_check'
+
+    def get(self, request):
+        name = (request.query_params.get('username') or '').strip()
+        if not Usernames.is_valid(name):
+            return Response({'available': False, 'reason': 'invalid'})
+        if Usernames.is_taken(name):
+            return Response({'available': False, 'reason': 'taken'})
+        return Response({'available': True, 'reason': None})
+
+
 class ResetPasswordView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -189,7 +197,7 @@ class ResetPasswordView(APIView):
     def post(self, request):
         serializer = ResetPasswordSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response({'error': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+            raise ValidationError(serializer.errors)
 
         try:
             user_id = force_str(urlsafe_base64_decode(serializer.validated_data['uid']))
@@ -252,7 +260,7 @@ class GoogleLoginView(APIView):
 
         print(user_info)
 
-        username = re.sub(r'[^a-zA-Z0-9_]', '', user_info.get('name'))
+        username = Usernames.make_available(user_info.get('name') or user_info.get('email', '').split('@')[0])
 
         user_data={
             "username": username,
@@ -290,8 +298,7 @@ class GoogleLoginView(APIView):
                 set_auth_cookie(response, token)
                 return response
             print(serializer.errors)
-            
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            raise ValidationError(serializer.errors)
         
 
         

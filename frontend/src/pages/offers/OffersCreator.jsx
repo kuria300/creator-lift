@@ -1,9 +1,11 @@
 import React, { useEffect } from 'react'
 import { useAuth } from '../../context/context'
+import OfferDetailsModal from '../../components/ui/OfferDetailsModal'
 import { useState } from 'react'
 import { Plus, Search ,  Clock, ChevronRight, LoaderCircle} from 'lucide-react'
 import { AllCreatorOffers, CreatorOffers } from '../../services/CreatorOffers'
 import NewOfferModal from '../../components/ui/NewOfferModal'
+import OfferImage from '../../components/ui/OfferImage'
 
 
 const tabs = ["Browse Offers", "My Offers"];
@@ -18,6 +20,7 @@ const OffersBrand = () => {
   const [allOffers, setAllOffers]= useState([])
   const [myOffers, setMyOffers]= useState([])
   const [offerLoading, setOfferLoading]=useState(true)
+  const [selectedOffer, setSelectedOffer]=useState(null)
   const [showNewOffer, setShowNewOffer]=useState(false)
 
   // a new offer is active, so it belongs in both lists right away (no refetch needed)
@@ -154,13 +157,7 @@ if (loading || offerLoading) return (
                 >
                   {/* Image */}
                   <div className="relative h-44 bg-gray-100">
-                    {offer.image_url && (
-                      <img
-                        src={offer.image_url}
-                        alt={offer.title}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
+                    <OfferImage src={offer.image_url} alt={offer.title} className="w-full h-full" />
                     {/* type badge — kept from mock structure */}
                     <div className="absolute top-3 left-3 px-2.5 py-1 bg-white/90 backdrop-blur-sm rounded-lg text-[10px] font-bold uppercase tracking-wider text-gray-700">
                       {offer.content_type || 'General'}
@@ -200,8 +197,8 @@ if (loading || offerLoading) return (
                     </div>
 
                     <div className="pt-2">
-                      <button className="w-full py-2 rounded-lg bg-gray-300 text-gray-700 text-sm font-semibold transition-colors duration-300 group-hover:bg-gray-900 group-hover:text-white">
-                        Apply Today
+                      <button onClick={() => setSelectedOffer(offer)} className="w-full py-2 rounded-lg bg-gray-300 text-gray-700 text-sm font-semibold transition-colors duration-300 group-hover:bg-gray-900 group-hover:text-white">
+                        View Offer
                         <ChevronRight className="w-4 h-4 inline-block transform transition-transform duration-300 group-hover:translate-x-2 ease-in-out" />
                       </button>
                     </div>
@@ -213,6 +210,10 @@ if (loading || offerLoading) return (
         </div>
         </section>
       <NewOfferModal open={showNewOffer} onClose={() => setShowNewOffer(false)} onCreated={handleOfferCreated} />
+      <OfferDetailsModal
+        offer={selectedOffer}
+        onClose={() => setSelectedOffer(null)}
+      />
     </>
   )
 }

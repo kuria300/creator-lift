@@ -70,7 +70,8 @@ export const fetchCreators = async () => {
 
 
 // payload: { title, description, amount, platform, deadline, content_type, tags }
-// rethrows the axios error (not new Error(message)) because field errors come back as an object
+// rethrows the axios error (not new Error(message)) so the caller can read
+// response.data.error (one readable message) and response.data.details ({ field: [msg, ...] })
 export const createBrandRequest = async (payload) => {
     try{
         const res = await axios.post(`${BASE}/request/brand`, payload, { withCredentials: true })
@@ -80,4 +81,23 @@ export const createBrandRequest = async (payload) => {
         console.error(error.response?.data?.error ?? error.message)
         throw error
     }
+}
+
+// the brand's own requests; status = 'open' | 'in_progress' | 'closed' | 'cancelled' (empty = all)
+export const fetchMyRequests = async (status = '') => {
+    const res = await axios.get(`${BASE}/request/brand`, { params: status ? { status } : {}, withCredentials: true })
+    return res.data.requests
+}
+
+// cancels one of the brand's own open requests; pending proposals on it are declined. -> { id, status, declined_proposals }
+// errors are rethrown as-is so ConfirmDialog shows the backend's reason (e.g. "This request has an active deal...")
+export const cancelBrandRequest = async (requestId) => {
+    const res = await axios.post(`${BASE}/request/${requestId}/cancel/`, {}, { withCredentials: true })
+    return res.data.data
+}
+
+// every creator ranked for this brand by shared specialities (the dashboard shows the top 5)
+export const fetchMatchedCreators = async () => {
+    const res = await axios.get(`${BASE}/creators/matched/`, { withCredentials: true })
+    return res.data.creators
 }

@@ -1,5 +1,5 @@
 import jwt
-from urllib.parse import parse_qs
+from django.http.cookie import parse_cookie
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from rest_framework.response import Response
@@ -21,15 +21,11 @@ class JWTAuthMiddleware(BaseMiddleware):
         scope["user"] = AnonymousUser()  # set by default and wen error occurs 401 we set as anonymous then permissions decide if i can access 
         scope['token_exp']=0
 
-        # # only return o, 1 
-        # query= dict(x.split('=', 1) for x in scope['query_string'].decode().split('&') if '=' in x)   # generate one at a time generator
-        # token=query.get('token')
-
-        query_string = scope.get('query_string', b'').decode()
-        parsed_queries = parse_qs(query_string) # example with 2 will look like {'token': ['token_value1', 'token_value2']}
-
-        token_list = parsed_queries.get('token')
-        token = token_list[0] if token_list else None
+        # the browser sends the HttpOnly access_token cookie with the handshake, so the token never goes in the
+        # URL (where nginx logs and browser history would keep it) and page scripts never touch it.
+        # scope["headers"] is a list of (name, value) byte pairs
+        cookie_header = dict(scope.get('headers', [])).get(b'cookie', b'').decode('latin-1')
+        token = parse_cookie(cookie_header).get('access_token')
 
         if token:
             try:

@@ -29,7 +29,7 @@ export const AllCreatorOffers = async () => {
 
 
 // payload: { title, description, amount, delivery_days, content_type, tags, image_url }
-// rethrows the axios error so the form can show field errors ({ error: { field: [msg] } })
+// rethrows the axios error so the form can show errors ({ error: "Field: msg", details: { field: [msg] } })
 export const createOffer = async (payload) => {
     try{
         const res = await axios.post(`${BASE}/offers/creator`, payload, { withCredentials: true })
@@ -39,4 +39,12 @@ export const createOffer = async (payload) => {
         console.error(err.response?.data?.error ?? err.message)
         throw err
     }
+}
+
+
+// brand "Apply Today": opens/reuses the chat with the offer's creator and posts a message about the offer
+// returns { conversation_id }; rethrows so the modal can show the server's error
+export const enquireOffer = async (offerId, note = '') => {
+    const res = await axios.post(`${BASE}/offers/${offerId}/enquire/`, { note }, { withCredentials: true })
+    return res.data.data
 }

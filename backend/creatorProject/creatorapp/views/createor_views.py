@@ -1,6 +1,7 @@
 from django.shortcuts import render
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError  # 400s go through custom_exception_handler: {success, error, details}
 from rest_framework import status
 from django.conf import settings
 from ..serializer import CreateOfferSerializer, BrandSerializer, Userserializer, CreatorWorkSerializer, OfferSerializer, RequestSerializer, DealSerializer, CreatorOfferSerializer, ProfileCreatorSerializer, PasswordChangeSerializer
@@ -9,6 +10,8 @@ from creatorapp.authentication.authentication import JWTAuthentication
 from ..models import CreatorsWorks, Offers, OfferTagJoin, Requests, Profiles, Deals, customUsersData, ProfileSpeciality as PS, Speciality, Proposals
 from ..permissions import IsCreator
 from ..utils import get_or_create_tags
+from ..usernames import Usernames
+from ..payments.escrow_service import normalize_phone
 from django.db import transaction
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Q
@@ -29,16 +32,18 @@ class creatorDashView(APIView):
             works = list(works_queryset[:5])
 
             offers_queryset = Offers.objects.filter(creator=profile).prefetch_related('tags__tag').order_by('-created_at')
-            offers=list(offers_queryset[:4])
+            offers=list(offers_queryset[:6])  # dashboard row shows 6, the rest live on /offer
 
-            reqs_queryset = Requests.objects.filter(status ='open').select_related('brand').prefetch_related('tags__tag').order_by('-created_at')
-            reqs=list(reqs_queryset[:4])
-
-            # matches = open requests from brands sharing a speciality with this creator (same rule as match_percent)
-            # pending = this creator's proposals still waiting on the brand's answer
+            # matched = open requests from brands sharing a speciality with this creator (same rule as match_percent
+            # and the new-request notifications); the row and the welcome-line count use the same queryset
             creator_tags = profile.specialities.values_list('speciality_id', flat=True)
+            reqs_queryset = (Requests.objects.filter(status='open', brand__profile__specialities__speciality_id__in=creator_tags)
+                             .distinct().select_related('brand').prefetch_related('tags__tag').order_by('-created_at', 'id'))
+            reqs=list(reqs_queryset[:6])  # dashboard row shows 6, the rest live on /browse
+
+            # pending = this creator's proposals still waiting on the brand's answer
             summary = {
-                'matches': reqs_queryset.filter(brand__profile__specialities__speciality_id__in=creator_tags).distinct().count(),
+                'matches': reqs_queryset.count(),
                 'pending_proposals': Proposals.objects.filter(creator=profile, status='pending').count(),
             }
 
@@ -62,7 +67,7 @@ class CreatorDealView(APIView):
         try:
             profile= Profiles.objects.get(usersdata=request.user)
 
-            deals = Deals.objects.filter(creator=profile).select_related('request', 'brand').order_by('-created_at')
+            deals = Deals.objects.filter(creator=profile).select_related('request', 'brand', 'escrow').annotate(deliverables_count=Count('deliverables')).order_by('-created_at')
             
             # django passes one deal at a time when many-True
             return Response({'Deals': DealSerializer(deals, many=True).data}, status=200)
@@ -81,7 +86,7 @@ class CreatorOfferView(APIView):
     def post(self, request):
         serializer = CreateOfferSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response({'error': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+            raise ValidationError(serializer.errors)
 
         try:
             profile = Profiles.objects.get(usersdata=request.user)
@@ -155,8 +160,16 @@ class ProfileUpdateView(APIView):
         user_obj=profile.usersdata # users table data of that profile
         print(user_obj)
 
+        # validate before saving anything so a bad number doesn't leave half the profile updated
+        if 'mpesa_phone' in data:
+            raw_phone = (data.get('mpesa_phone') or '').strip()
+            profile.mpesa_phone = normalize_phone(raw_phone) if raw_phone else None
+
         if 'username' in data:
-            user_obj.username = data.get('username')
+            new_username = (data.get('username') or '').strip()
+            if Usernames.is_taken(new_username, exclude_pk=user_obj.pk):
+                return Response({'error': 'That username is taken. Try another.'}, status=400)
+            user_obj.username = new_username
         if 'email' in data:
             new_email=data.get('email').strip().lower()
 
@@ -197,14 +210,12 @@ class ProfileUpdateView(APIView):
 class ProfileUpdatePassword(APIView):
     def patch(self, request):
         try:
-            print(request.data)
             serializer = PasswordChangeSerializer(data=request.data)
            
             # serializer = PasswordChangeSerializer(data=request.data)
             if not serializer.is_valid():
-                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                raise ValidationError(serializer.errors)
             # serializer.is_valid(raise_exception=True)
-            print(serializer.validated_data)
             user_obj= request.user
 
             currentPassword = serializer.validated_data['currentPassword']

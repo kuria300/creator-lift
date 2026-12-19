@@ -2,8 +2,10 @@ import re
 from rest_framework import serializers
 from django.conf import settings
 from django.utils import timezone
-from .models import Proposals, customUsersData, CreatorsWorks, Offers, Requests, Deals, AIConversation, AIMessage, Profiles, ProfileSpeciality, Messages
+from .models import Proposals, customUsersData, CreatorsWorks, Offers, Requests, Deals, AIConversation, AIMessage, Profiles, ProfileSpeciality, Messages, Conversations, Escrow, Payment, Dispute, NotificationPreference, DealDeliverable
 from django.contrib.auth.password_validation import validate_password
+from django.db import IntegrityError
+from .usernames import Usernames
 
 # same rules as strongPassword in the frontend (utilities/PassSchema.js), then Django's built-in validators
 def validate_strong_password(value):
@@ -46,12 +48,18 @@ class Userserializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Username must start with a letter and be 5–15 characters long. "
             )
+        if Usernames.is_taken(value, exclude_pk=getattr(self.instance, 'pk', None)):
+            raise serializers.ValidationError("That username is taken. Try another.")
         return value
 
 
     def create(self,validated_data):
         # when serializer.save() is called this method will be called
-        user=customUsersData.objects.create_user(**validated_data)
+        try:
+            user=customUsersData.objects.create_user(**validated_data)
+        except IntegrityError:
+            # two signups racing for the same name: the DB constraint decides, the loser gets a normal 400
+            raise serializers.ValidationError({'username': ["That username is taken. Try another."]})
         return user
     
 class Goggleserializer(serializers.ModelSerializer):
@@ -67,6 +75,8 @@ class Goggleserializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Username must start with a letter and be 5–15 characters long. "
             )
+        if Usernames.is_taken(value, exclude_pk=getattr(self.instance, 'pk', None)):
+            raise serializers.ValidationError("That username is taken. Try another.")
         return value 
     def create(self, validated_data):
         return customUsersData.objects.create_user(**validated_data)
@@ -109,7 +119,50 @@ class RequestSerializer(serializers.ModelSerializer):
         return obj.brand.username
         
 
-class DealSerializer(serializers.ModelSerializer):
+class DealProgressFields(serializers.Serializer):
+    """ adds deliverables_count + progress to a deal serializer (views annotate deliverables_count to save a query per deal) """
+    deliverables_count = serializers.SerializerMethodField()
+    progress = serializers.SerializerMethodField()
+
+    @staticmethod
+    def _count(obj):
+        count = getattr(obj, 'deliverables_count', None)
+        return obj.deliverables.count() if count is None else count
+
+    def get_deliverables_count(self, obj):
+        return self._count(obj)
+
+    def get_progress(self, obj):
+        from .deliverables import DealProgress
+        return DealProgress.for_deal(obj, self._count(obj))
+
+
+class DeliverableSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DealDeliverable
+        fields = ['id', 'kind', 'url', 'file_type', 'file_size', 'note', 'created_at']
+
+
+class CreateDeliverableSerializer(serializers.Serializer):
+    """ kind=link needs url (http/https); kind=file needs the storage key from the presign step """
+    kind = serializers.ChoiceField(choices=DealDeliverable.KIND_CHOICES)
+    url = serializers.URLField(max_length=1000, required=False)
+    key = serializers.CharField(max_length=300, required=False)
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True)
+
+    def validate(self, data):
+        if data['kind'] == 'link':
+            url = data.get('url')
+            if not url:
+                raise serializers.ValidationError({'url': 'Add the link to your work'})
+            if not url.lower().startswith(('http://', 'https://')):
+                raise serializers.ValidationError({'url': 'Links must start with http:// or https://'})
+        elif not data.get('key'):
+            raise serializers.ValidationError({'key': 'Upload the file first'})
+        return data
+
+
+class DealSerializer(DealProgressFields, serializers.ModelSerializer):
     brand= serializers.SerializerMethodField()
     title=serializers.SerializerMethodField()
     description=serializers.SerializerMethodField()
@@ -117,7 +170,14 @@ class DealSerializer(serializers.ModelSerializer):
 
     class Meta:
         model=Deals
-        fields=['id', 'agreed_price', 'deadline', 'status', 'brand', 'title', 'description', 'platform' ]
+        fields=['id', 'agreed_price', 'deadline', 'status', 'brand', 'title', 'description', 'platform', 'escrow_status', 'deliverables_count', 'progress' ]
+
+    escrow_status = serializers.SerializerMethodField()
+
+    def get_escrow_status(self, obj):
+        # None = brand hasn't paid yet; select_related('escrow') in the view avoids one query per deal
+        escrow = getattr(obj, 'escrow', None)
+        return escrow.status if escrow else None
 
     #  obj is one single Deal instance Django passes each row to the serializer one at a time when many=True.
     # brand comes from one deal. brand the FK then usermane to get username from customuserdata
@@ -174,7 +234,7 @@ class ProfileCreatorSerializer(serializers.ModelSerializer):
 
     class Meta:
         model=Profiles
-        fields=['id', 'bio','avatar_url' ,'tiktok_url', 'instagram_url', 'youtube_url', 'speciality_data','username_profile', 'email_profile']
+        fields=['id', 'bio','avatar_url' ,'tiktok_url', 'instagram_url', 'youtube_url', 'mpesa_phone', 'speciality_data','username_profile', 'email_profile']
 
 
     def get_speciality_data(self, obj):
@@ -246,7 +306,8 @@ class CreateRequestSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255)
     description = serializers.CharField(max_length=2000, required=False, allow_blank=True)
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=1)
-    platform = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    # the database enum only accepts these, so reject anything else with a 400 instead of a database error
+    platform = serializers.ChoiceField(choices=Requests.PLATFORM_CHOICES, required=False, allow_blank=True)
     deadline = serializers.DateField(required=False, allow_null=True)
     content_type = serializers.ChoiceField(choices=CONTENT_TYPE_CHOICES, required=False, allow_blank=True)
     tags = serializers.ListField(child=serializers.CharField(max_length=30), required=False, max_length=5)
@@ -262,6 +323,15 @@ class CreateRequestSerializer(serializers.Serializer):
 
 class ForgotPasswordSerializer(serializers.Serializer):
     email = serializers.EmailField()
+
+
+# public contact form, the topics match the select on the frontend Contact page
+class ContactSerializer(serializers.Serializer):
+    TOPICS = ('General question', 'Creator account', 'Brand account', 'Payments and escrow', 'Report a problem', 'Partnerships')
+    name    = serializers.CharField(max_length=100, trim_whitespace=True)
+    email   = serializers.EmailField()
+    topic   = serializers.ChoiceField(choices=TOPICS)
+    message = serializers.CharField(min_length=10, max_length=3000, trim_whitespace=True)
 
 
 # uid + token come from the emailed link, the user never types them
@@ -324,10 +394,11 @@ class ProposalsBrandSerializer(serializers.ModelSerializer):
     avatar_url= serializers.SerializerMethodField()
     title= serializers.SerializerMethodField()
     username = serializers.SerializerMethodField()
+    request_id = serializers.UUIDField(read_only=True)  # lets the proposals page narrow to one request
 
     class Meta:
         model = Proposals
-        fields = ['id','avatar_url','title', 'username', 'delivery_days','proposed_price', 'status', 'tags']
+        fields = ['id','avatar_url','title', 'username', 'delivery_days','proposed_price', 'status', 'tags', 'request_id']
 
     # proposals have no tags of their own, show the tags of the request they were sent on
     def get_tags(self, obj):
@@ -367,18 +438,27 @@ class ProfileBrandSerializer(serializers.ModelSerializer):
         return round((obj.matching_tags / total_tags) * 100)
     
 
-class DealBrandSerializer(serializers.ModelSerializer):
+class DealBrandSerializer(DealProgressFields, serializers.ModelSerializer):
     brand_username= serializers.SerializerMethodField()
+    creator_username = serializers.SerializerMethodField()  # the other side of the deal, shown on the brand's deals table
     title=serializers.SerializerMethodField()
     platform=serializers.SerializerMethodField()
     avatar_url= serializers.SerializerMethodField()
 
     class Meta:
         model=Deals
-        fields=['id', 'agreed_price', 'deadline', 'status', 'brand_username', 'title', 'platform', 'avatar_url' ]
+        fields=['id', 'agreed_price', 'deadline', 'status', 'brand_username', 'creator_username', 'title', 'platform', 'avatar_url', 'escrow_status', 'deliverables_count', 'progress' ]
+
+    escrow_status = serializers.SerializerMethodField()
+
+    def get_escrow_status(self, obj):
+        escrow = getattr(obj, 'escrow', None)
+        return escrow.status if escrow else None
 
     def get_brand_username(self, obj):
         return obj.brand.username
+    def get_creator_username(self, obj):
+        return obj.creator.usersdata.username
     def get_title(self, obj):
         return obj.request.title
     def get_platform(self, obj):
@@ -450,3 +530,100 @@ class MessageSerializer(serializers.ModelSerializer):
 
     def get_sender_username(self, obj):
         return obj.sender.username
+
+# ---------- escrow / payments ----------
+
+
+class FundDealSerializer(serializers.Serializer):
+    phone = serializers.CharField(max_length=20)  # normalised and checked in escrow_service.normalize_phone
+
+
+class OpenDisputeSerializer(serializers.Serializer):
+    reason = serializers.CharField(min_length=10, max_length=2000)
+
+
+class AdminDecisionSerializer(serializers.Serializer):
+    note = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+
+
+class ResolveDisputeSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=['release', 'refund'])
+    note = serializers.CharField(min_length=5, max_length=2000)
+
+
+class PaymentSerializer(serializers.ModelSerializer):
+    """ for brands and creators: no raw IntaSend data """
+    class Meta:
+        model = Payment
+        fields = ['id', 'kind', 'amount', 'status', 'failed_reason', 'created_at']
+
+
+class AdminPaymentSerializer(serializers.ModelSerializer):
+    deal_id = serializers.UUIDField(source='escrow.deal_id', read_only=True)
+    deal_title = serializers.CharField(source='escrow.deal.request.title', read_only=True)
+
+    class Meta:
+        model = Payment
+        fields = ['id', 'deal_id', 'deal_title', 'kind', 'amount', 'phone', 'status', 'failed_reason',
+                  'intasend_invoice_id', 'tracking_id', 'created_at', 'updated_at']
+
+
+class EscrowSerializer(serializers.ModelSerializer):
+    payments = PaymentSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Escrow
+        fields = ['id', 'deal_id', 'amount', 'fee', 'creator_amount', 'currency', 'status', 'funded_at', 'closed_at', 'payments']
+
+
+class DisputeSerializer(serializers.ModelSerializer):
+    opened_by_username = serializers.CharField(source='opened_by.username', read_only=True)
+    opened_by_role = serializers.CharField(source='opened_by.role', read_only=True)
+    resolved_by_username = serializers.CharField(source='resolved_by.username', read_only=True, default=None)
+    deal_id = serializers.UUIDField(read_only=True)
+    deal_title = serializers.CharField(source='deal.request.title', read_only=True)
+    brand_username = serializers.CharField(source='deal.brand.username', read_only=True)
+    creator_username = serializers.CharField(source='deal.creator.usersdata.username', read_only=True)
+    amount = serializers.DecimalField(source='deal.agreed_price', max_digits=10, decimal_places=2, read_only=True)
+    conversation_id = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Dispute
+        fields = ['id', 'deal_id', 'deal_title', 'brand_username', 'creator_username', 'amount', 'reason', 'status',
+                  'opened_by_username', 'opened_by_role', 'resolved_by_username', 'admin_note', 'created_at',
+                  'resolved_at', 'conversation_id']
+
+    def get_conversation_id(self, obj):
+        # the brand+creator chat, so the admin can read both sides
+        conv = Conversations.objects.filter(brand_id=obj.deal.brand_id, creator_id=obj.deal.creator_id).only('id').first()
+        return str(conv.id) if conv else None
+
+
+class AdminEscrowSerializer(serializers.ModelSerializer):
+    deal_title = serializers.CharField(source='deal.request.title', read_only=True)
+    deal_status = serializers.CharField(source='deal.status', read_only=True)
+    brand_username = serializers.CharField(source='deal.brand.username', read_only=True)
+    creator_username = serializers.CharField(source='deal.creator.usersdata.username', read_only=True)
+    creator_has_phone = serializers.SerializerMethodField()
+    has_open_dispute = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Escrow
+        fields = ['id', 'deal_id', 'deal_title', 'deal_status', 'brand_username', 'creator_username', 'amount', 'fee',
+                  'creator_amount', 'status', 'creator_has_phone', 'has_open_dispute', 'funded_at', 'closed_at', 'created_at']
+
+    def get_creator_has_phone(self, obj):
+        return bool(obj.deal.creator.mpesa_phone)
+
+
+class OfferEnquirySerializer(serializers.Serializer):
+    """brand's optional note appended to the 'interested in your offer' chat message"""
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True, trim_whitespace=True)
+
+
+class NotificationPreferenceSerializer(serializers.ModelSerializer):
+    """GET returns all toggles; PATCH accepts any subset of them (booleans only)"""
+
+    class Meta:
+        model = NotificationPreference
+        fields = list(NotificationPreference.TOGGLE_FIELDS)

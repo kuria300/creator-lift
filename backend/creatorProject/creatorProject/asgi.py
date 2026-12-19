@@ -25,12 +25,15 @@ from creatorapp.routing import websocket_urlpatterns
 application = ProtocolTypeRouter({
     "http": django_asgi_app,
  
-   "websocket": 
+   # AllowedHostsOriginValidator: rejects handshakes whose Origin isn't in ALLOWED_HOSTS, so another website
+   # can't open a socket that rides on the visitor's access_token cookie
+   "websocket": AllowedHostsOriginValidator(
         JWTAuthMiddleware(
                 URLRouter(
                     websocket_urlpatterns
                 )
         )
+   )
     
     
 })

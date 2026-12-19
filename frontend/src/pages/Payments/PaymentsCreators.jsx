@@ -1,367 +1,197 @@
-import { Shield, TrendingUp, Wallet, Clock, Lock, ChevronRight, ArrowDownLeft, CheckCircle2, ArrowUpRight, FileText, CircleAlert} from "lucide-react";
-import { Fragment, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { CircleAlert, Clock, Flag, LoaderCircle, Lock, Pencil, Shield, Smartphone, TrendingUp } from "lucide-react";
+import { toast } from "react-toastify";
+import { fetchMyPayments, openDispute } from "../../services/Payments";
+import { handleSaveProfile } from "../../services/CreatorDashboard";
+import { escrowBadge, formatCompactMoney, formatDate, formatMoney } from "../../utilities/escrow";
+import { EscrowStepsBar, StatCards, StatusPill, Tabs, TransactionList } from "../../components/payments/PaymentsShared";
+import ConfirmDialog from "../../components/payments/ConfirmDialog";
+import TableCard from "../../components/ui/TableCard";
 
-const paymentStats = [
-  {
-    id: 1,
-    label: "Available Balance",
-    value: "KES 72,500",
-    icon: Wallet,
-    color: "neutral",
-  },
-  {
-    id: 2,
-    label: "Held in Escrow",
-    value: "KES 90,000",
-    icon: Lock,
-    color: "blue",
-  },
-  {
-    id: 3,
-    label: "Total Earned",
-    value: "KES 385,000",
-    icon: TrendingUp,
-    color: "emerald",
-  },
-  {
-    id: 4,
-    label: "Pending Payout",
-    value: "KES 0",
-    icon: Clock,
-    color: "gray",
-  },
-];
+const ROLE = "creator";
 
+const TABS = ["Active Escrow", "Transaction History"];
+const CLOSED = ["released", "refunded"];
+const PHONE_RE = /^(?:\+?254|0)?[17][0-9]{8}$/; // same rule as backend normalize_phone
 
-const deals = [
-  {
-    id: 1,
-    brand: "Safaricom",
-    title: "M-PESA Everyday Heroes Campaign",
-    fundedDate: "Jul 2, 2026",
-    dueDate: "Jul 10, 2026",
-    amount: 90000,
-    feePct: 8,
-    status: { label: "Funds Held in Escrow", icon: Lock, color: "blue" },
-  },
-  {
-    id: 2,
-    brand: "KFC Kenya",
-    title: "Nairobi Foodie Review Series",
-    fundedDate: "Jun 28, 2026",
-    dueDate: "Jul 5, 2026",
-    amount: 75000,
-    feePct: 8,
-    status: { label: "Awaiting Your Approval", icon: CircleAlert, color: "amber" },
-  },
-  {
-    id: 3,
-    brand: "Airtel Kenya",
-    title: "Data Pack Awareness Reels",
-    fundedDate: null,
-    dueDate: "Jul 9, 2026",
-    amount: 60000,
-    feePct: 8,
-    status: { label: "Awaiting Brand Payment", icon: Clock, color: "gray" },
-  },
-];
+// 254712345678 -> 0712 345 678
+const prettyPhone = (p) => (p ? `0${p.slice(3, 6)} ${p.slice(6, 9)} ${p.slice(9)}` : "");
 
-const transactions = [
-  {
-    id: 1,
-    type: "funded",
-    label: "Safaricom funded deal",
-    date: "Jul 2, 2026",
-    ref: "PPS-2026-00341",
-    amount: 90000,
-    status: "Completed",
-  },
-  {
-    id: 2,
-    type: "withdrawal",
-    label: "M-PESA withdrawal — 0712 345 678",
-    date: "Jun 30, 2026",
-    ref: "B2C-2026-00289",
-    amount: 45000,
-    status: "Completed",
-  },
-  {
-    id: 3,
-    type: "released",
-    label: "Coca-Cola Kenya deal released",
-    date: "Jun 28, 2026",
-    ref: "ESC-2026-00210",
-    amount: 142500,
-    status: "Completed",
-  },
-  {
-    id: 4,
-    type: "fee",
-    label: "Platform fee (8%) — Coca-Cola deal",
-    date: "Jun 28, 2026",
-    ref: "FEE-2026-00210",
-    amount: 12000,
-    status: "Completed",
-  },
-  {
-    id: 5,
-    type: "funded",
-    label: "KFC Kenya funded deal",
-    date: "Jun 28, 2026",
-    ref: "PPS-2026-00301",
-    amount: 75000,
-    status: "Completed",
-  },
-  {
-    id: 6,
-    type: "withdrawal",
-    label: "M-PESA withdrawal — 0712 345 678",
-    date: "Jun 25, 2026",
-    ref: "B2C-2026-00255",
-    amount: 80000,
-    status: "Completed",
-  },
-];
+function PayoutNumberCard({ phone, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
-const escrowSteps = [
-  { id: 1, text: "Brand funds deal via M-PESA STK Push" },
-  { id: 2, text: "Funds held in escrow by Pesapal" },
-  { id: 3, text: "Creator delivers · Brand approves" },
-  { id: 4, text: "Creator withdraws via M-PESA B2C" },
-];
+  const save = async (e) => {
+    e.preventDefault();
+    const cleaned = value.replace(/[\s-]/g, "");
+    if (!PHONE_RE.test(cleaned)) {
+      setError("Enter a valid Safaricom number, e.g. 0712345678");
+      return;
+    }
+    setSaving(true);
+    try {
+      await handleSaveProfile({ mpesa_phone: cleaned });
+      toast.success("Payout number saved.");
+      setEditing(false);
+      onSaved();
+    } catch (err) {
+      setError(err.message || "Could not save the number.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
-function formatKES(amount) {
-  return `KES ${amount.toLocaleString()}`;
-}
-
-const typeConfig = {
-  funded: { icon: ArrowDownLeft, iconColor: "text-blue-500", inflow: true },
-  released: { icon: CheckCircle2, iconColor: "text-green-500", inflow: true },
-  withdrawal: { icon: ArrowUpRight, iconColor: "text-red-400", inflow: false },
-  fee: { icon: FileText, iconColor: "text-gray-400", inflow: false },
-};
-
-const colorStyles ={
-     neutral: { bg: "bg-white border-gray-200", icon: "text-gray-900", value: "text-gray-900" },
-    blue: {bg: "bg-blue-50 border-blue-100", icon: "text-blue-600", value: "text-blue-600"},
-    green: { bg: "bg-emerald-50 border-emerald-100", icon: "text-emerald-600", value: "text-emerald-600" },
-}
-
-const statusStyles = {
-  blue: "bg-blue-50 text-blue-600 border-blue-100",
-  amber: "bg-amber-50 text-amber-600 border-amber-100",
-  gray: "bg-gray-50 text-gray-500 border-gray-200",
-};
-
-
-const colorStylez = {
-  neutral: { bg: "bg-white border-gray-200", icon: "text-gray-900", value: "text-gray-900" },
-  blue: { bg: "bg-blue-50 border-blue-100", icon: "text-blue-600", value: "text-blue-600" },
-  emerald: { bg: "bg-emerald-50 border-emerald-100", icon: "text-emerald-600", value: "text-emerald-600" },
-  gray: { bg: "bg-gray-50 border-gray-100", icon: "text-gray-400", value: "text-gray-400" },
-};
-export default function PaymentsCreators() {
-    const tabs = ["Active Escrow", "Transaction History"];
-        const [activeTab, setActiveTab] = useState('Active Escrow');
-        const [allEscrow, setAllEscrow] = useState(deals);
-        const [allTransactions, setAllTransactions] = useState(transactions);
-    
-        const currentOffers = activeTab === 'Active Escrow' ? allEscrow : allTransactions
+  if (editing) {
     return (
-        <section className='py-12 px-6'>
-            <div className="max-w-[1200px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-6 ">
-                <div className='flex items-center gap-4'>
-                    <div>
-                        <h1 className="text-4xl font-extrabold tracking-tight text-gray-900">
-                            Payments
-                        </h1>
-                        <p className="text-gray-500 mt-2 flex items-center gap-2">
-                            <Shield size={14} className="text-blue-400"/> Escrow-protected · Powered by Pesapal & M-PESA
-                        </p>
-                    </div>
-                </div>
-                    <div className='flex gap-4 ml-auto'>
-                        <button className="flex items-center gap-2 px-6 py-4 bg-gray-900 text-white text-sm font-semibold rounded-xl hover:bg-gray-800 transition">
-                            <Wallet className="w-6 h-6" />
-                            Withdraw to M-PESA
-                        </button>
-                    </div>
-            </div>
+      <form onSubmit={save} noValidate className="flex flex-col gap-1">
+        <div className="flex gap-2">
+          <input autoFocus inputMode="tel" placeholder="0712345678" value={value} onChange={(e) => setValue(e.target.value)}
+            className="rounded-xl border border-gray-200 bg-white py-2.5 px-3 text-sm outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-50 w-40" />
+          <button type="submit" disabled={saving} className="px-4 py-2.5 bg-gray-900 text-white font-bold text-sm rounded-xl hover:bg-gray-800 disabled:opacity-40">
+            {saving ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Save"}
+          </button>
+          <button type="button" onClick={() => setEditing(false)} className="px-3 text-sm font-bold text-gray-400 hover:text-gray-700">Cancel</button>
+        </div>
+        {error && <p className="text-xs text-red-500">{error}</p>}
+      </form>
+    );
+  }
 
-            <div className=" max-w-[1200px] mx-auto grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
-            {paymentStats.map(({ id, label, value, icon: Icon, color }) => {
-                const styles = colorStylez[color];
-                return (
-                <div key={id} className={`rounded-xl p-4 border ${styles.bg}`}>
-                    <div className="flex items-center gap-2 mb-2">
-                    <Icon className={`w-4 h-4 ${styles.icon}`} />
-                    <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        {label}
-                    </p>
-                    </div>
-                    <p className={`text-xl font-extrabold ${styles.value}`}>{value}</p>
-                </div>
-                );
-            })}
-            </div>
+  return (
+    <button onClick={() => { setValue(phone ? `0${phone.slice(3)}` : ""); setError(""); setEditing(true); }}
+      className={`flex items-center gap-3 px-4 py-2.5 rounded-xl border text-sm font-bold transition-all ${
+        phone ? "bg-white border-gray-200 text-gray-900 hover:bg-gray-50" : "bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100"
+      }`}>
+      <Smartphone className="w-4 h-4" />
+      {phone ? <>Payouts to {prettyPhone(phone)}</> : "Add your M-PESA number to get paid"}
+      <Pencil className="w-3.5 h-3.5 opacity-60" />
+    </button>
+  );
+}
 
+export default function PaymentsCreators() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState(TABS[0]);
+  const [escrowSearch, setEscrowSearch] = useState("");
+  const [disputing, setDisputing] = useState(null);
 
-            <div className="bg-blue-50 border-b border-blue-100 py-3 mt-10 -mx-6 mb-8">
-             <div className="max-w-7xl mx-auto flex flex-wrap items-center gap-6 text-xs text-blue-700 font-medium">
-                {escrowSteps.map(({ id, text }, index) => (
-                <Fragment key={id}>
-                    <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-blue-200 text-blue-700 font-extrabold flex items-center justify-center text-[10px]">
-                        {id}
-                    </span>
-                    {text}
-                    </div>
-    
-                    {index < escrowSteps.length - 1 && (
-                    <ChevronRight className="w-3.5 h-3.5 text-blue-300 hidden sm:block" />
-                    )}
-                </Fragment>
-                ))}
-            </div>
-            </div>
+  const load = useCallback(async () => {
+    try {
+      setData(await fetchMyPayments());
+    } catch (err) {
+      console.error(err);
+      toast.error("Could not load payments. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-            <div className='flex gap-1 rounded-xl p-1 w-fit bg-gray-200 my-6'>
-            {tabs.map((tab, i)=>{
-                const isActive = activeTab === tab;
+  useEffect(() => { load(); }, [load]);
 
-                return(
-                <button 
-                 key={i}
-                onClick={() => setActiveTab(tab)}
-                className={`py-3 px-6 w-48 rounded-lg text-sm font-bold transition-all ${
-                 isActive ? "bg-gray-900 text-white" : "bg-transparent text-gray-900 border border-gray-200 hover:bg-gray-100"
-                }`}
-                >
-                 {tab}
-                </button>
-             )})}
-            </div>
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <LoaderCircle className="animate-spin w-6 h-6 text-sky-500" />
+      </div>
+    );
+  }
+  if (!data) return <p className="text-center py-16 text-gray-400 text-sm">Payments are unavailable right now.</p>;
 
+  const feePct = Math.round(Number(data.fee_rate) * 100);
+  const activeDeals = data.deals.filter((d) => !CLOSED.includes(d.escrow_status) && d.deal_status !== "cancelled");
 
+  const stats = [
+    { label: "Held in Escrow for You", value: formatCompactMoney(data.stats.in_escrow), title: formatMoney(data.stats.in_escrow), icon: Lock, color: "blue" },
+    { label: "Payout on the Way", value: formatCompactMoney(data.stats.pending_payout), title: formatMoney(data.stats.pending_payout), icon: Clock, color: "neutral" },
+    { label: "Total Paid Out", value: formatCompactMoney(data.stats.paid_out), title: formatMoney(data.stats.paid_out), icon: TrendingUp, color: "green" },
+  ];
 
-             {currentOffers.length === 0 ? (
-                <div className="text-center py-16">
-                    {activeTab === 'Active Escrow' ? (
-                    <div className="flex flex-col items-center gap-3">
-                        <p className="text-gray-400 text-sm">You have no active escrow deals.</p>
-                    </div>
-                    ) : (
-                    <p className="text-gray-400 text-sm">No transactions found.</p>
-                    )}
-                </div>
-                ) : activeTab === 'Active Escrow' ? (
-                <div className="space-y-4">
-                    {currentOffers.map(({ id, brand, title, fundedDate, dueDate, amount, feePct, status }) => {
-                    const StatusIcon = status.icon;
-                    const statusColor = status.color;
-                    const fee = (amount * feePct) / 100;
-                    const totalAmountPayable = amount - fee;
+  const handleDispute = async (deal, reason) => {
+    await openDispute(deal.deal_id, reason);
+    toast.success("Dispute opened. An admin will review this deal.");
+    load();
+  };
 
-                    return (
-                        <div
-                        key={id}
-                        className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 hover:shadow-md transition-all"
-                        >
-                        <div className="flex flex-col md:flex-row md:items-center gap-4">
-                            <div className="flex-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2 mb-2">
-                                <span className="text-xs font-bold text-blue-500 uppercase tracking-wider">
-                                {brand}
-                                </span>
-                                <span
-                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold border flex items-center gap-1 ${statusStyles[statusColor]}`}
-                                >
-                                <StatusIcon
-                                    className={`w-4 h-4 ${
-                                    statusColor === "blue"
-                                        ? "text-blue-500"
-                                        : statusColor === "amber"
-                                        ? "text-amber-500"
-                                        : "text-gray-500"
-                                    }`}
-                                />
-                                {status.label}
-                                </span>
-                            </div>
-                            <h3 className="font-bold text-gray-900">{title}</h3>
-                            <p className="text-xs text-gray-400 mt-1">
-                                {fundedDate ? `Funded ${fundedDate} · Due ${dueDate}` : `Due ${dueDate}`}
-                            </p>
-                            </div>
+  return (
+    <section className="py-12 px-6">
+      <div className="max-w-[1200px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div>
+          <h1 className="text-4xl font-extrabold tracking-tight text-gray-900">Payments</h1>
+          <p className="text-gray-500 mt-2 flex items-center gap-2">
+            <Shield size={14} className="text-blue-400" /> Escrow-protected · Powered by IntaSend &amp; M-PESA
+          </p>
+        </div>
+        <PayoutNumberCard phone={data.mpesa_phone} onSaved={load} />
+      </div>
 
-                            <div className="flex items-center gap-6 flex-shrink-0">
-                            <div className="text-right">
-                                <p className="text-[10px] text-gray-400 uppercase tracking-wider font-bold">
-                                Deal Amount
-                                </p>
-                                <p className="text-lg font-extrabold text-gray-900">{formatKES(amount)}</p>
-                                <p className="text-xs text-emerald-600 font-bold">
-                                Creator gets {formatKES(totalAmountPayable)}
-                                </p>
-                            </div>
-                            </div>
-                        </div>
+      <StatCards cards={stats} />
+      <EscrowStepsBar />
 
-                        <div className="mt-4 flex gap-4 pt-4 border-t border-gray-50 flex-wrap">
-                            <span className="text-xs text-gray-400">
-                            Deal: <strong className="text-gray-600">{formatKES(amount)}</strong>
-                            </span>
-                            <span className="text-xs text-gray-400">
-                            Platform fee ({feePct}%): <strong className="text-gray-600">{formatKES(fee)}</strong>
-                            </span>
-                            <span className="text-xs text-gray-400">
-                            Creator payout: <strong className="text-green-600">{formatKES(totalAmountPayable)}</strong>
-                            </span>
-                        </div>
-                        </div>
-                    );
-                    })}
-                </div>
-                ) : (
-                <div className="divide-y divide-gray-50">
-                    {allTransactions.map(({ id, type, label, date, ref, amount, status }) => {
-                    const { icon: Icon, iconColor, inflow } = typeConfig[type];
+      {!data.mpesa_phone && activeDeals.some((d) => d.escrow_status === "funded") && (
+        <div className="mb-6 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+          <CircleAlert className="w-4 h-4 flex-shrink-0" />
+          A brand has funded your deal. Add your M-PESA number so you can be paid when they approve.
+        </div>
+      )}
 
-                    return (
-                        <div
-                        key={id}
-                        className="px-6 py-4 flex items-center gap-4 hover:bg-gray-200/50 transition-colors"
-                        >
-                        <div className="w-9 h-9 rounded-xl bg-gray-50 border border-gray-100 flex items-center justify-center flex-shrink-0">
-                            <Icon className={`w-4 h-4 ${iconColor}`} />
-                        </div>
+      <Tabs tabs={TABS} active={activeTab} onChange={setActiveTab} />
 
-                        <div className="flex-1 min-w-0">
-                            <p className="text-sm font-bold text-gray-900">{label}</p>
-                            <div className="flex items-center gap-3 mt-0.5">
-                            <span className="text-xs text-gray-400">{date}</span>
-                            <span className="text-[10px] font-bold text-gray-300 font-mono">{ref}</span>
-                            </div>
-                        </div>
+      {activeTab === "Transaction History" ? (
+        <TransactionList transactions={data.transactions} role="creator" />
+      ) : (
+        <TableCard
+          search={{ value: escrowSearch, onChange: setEscrowSearch, placeholder: 'Search deals...' }}
+          resetKey={escrowSearch}
+          rows={activeDeals.filter((d) => {
+            const q = escrowSearch.trim().toLowerCase()
+            return !q || [d.title, d.brand_username, d.creator_username].some((v) => (v ?? '').toLowerCase().includes(q))
+          })}
+          getRowKey={(deal) => deal.deal_id}
+          emptyText={escrowSearch.trim() ? `No escrow deals match "${escrowSearch.trim()}".` : 'You have no active escrow deals.'}
+          minWidth="min-w-[860px]"
+          columns={[
+                { key: 'deal', header: 'Deal', render: (deal) => (
+                  <div className="min-w-0">
+                    <p className="font-bold text-gray-900 max-w-[240px] truncate" title={deal.title}>{deal.title}</p>
+                    <p className="text-[10px] sm:text-xs font-bold text-blue-500 uppercase tracking-wider">Brand · {deal.brand_username}</p>
+                  </div>
+                ) },
+                { key: 'status', header: 'Status', render: (deal) => <StatusPill {...escrowBadge(deal, ROLE)} /> },
+                { key: 'funded', header: 'Funded', render: (deal) => <span className="text-gray-500">{deal.funded_at ? formatDate(deal.funded_at) : '—'}</span> },
+                { key: 'due', header: 'Due', render: (deal) => <span className="text-gray-500">{deal.deadline ? formatDate(deal.deadline) : '—'}</span> },
+                { key: 'amount', header: 'Amount', align: 'right', render: (deal) => (
+                  <div title={`Deal ${formatMoney(deal.amount)} · fee (${feePct}%) ${formatMoney(deal.fee)} · You receive ${formatMoney(deal.creator_amount)}`}>
+                    <p className="font-extrabold text-gray-900">{formatMoney(deal.amount)}</p>
+                    <p className="text-[10px] sm:text-xs text-gray-400">fee {formatMoney(deal.fee)}</p>
+                  </div>
+                ) },
+                { key: 'payout', header: 'You receive', align: 'right', render: (deal) => <span className="font-extrabold text-emerald-600">{formatMoney(deal.creator_amount)}</span> },
+                { key: 'actions', header: 'Actions', align: 'right', render: (deal) => (
+                  deal.escrow_status === "funded" && !deal.has_open_dispute ? (
+                    <button onClick={() => setDisputing(deal)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-[11px] sm:text-xs transition-all bg-white border border-gray-200 text-gray-500 hover:text-red-500 hover:border-red-200">
+                      <Flag className="w-3.5 h-3.5" /> Report a problem
+                    </button>
+                  ) : <span className="text-gray-300">—</span>
+                ) },
+          ]}
+        />
+      )}
 
-                        <div className="text-right flex-shrink-0">
-                            <p
-                            className={`font-extrabold text-sm ${
-                                inflow ? "text-emerald-600" : "text-gray-900"
-                            }`}
-                            >
-                            {inflow ? "+" : ""}
-                            {formatKES(amount)}
-                            </p>
-                            <span className="text-[10px] font-bold text-green-500 uppercase">{status}</span>
-                        </div>
-                        </div>
-                    );
-                    })}
-                </div>
-                )}
-
-        </section>
-    )
-
+      {disputing && (
+        <ConfirmDialog
+          title="Report a problem"
+          message="Tell us what went wrong. The money stays locked and an admin will review this deal and your chat with the brand."
+          confirmLabel="Open dispute"
+          tone="red"
+          noteMode="required"
+          noteMinLength={10}
+          onConfirm={(reason) => handleDispute(disputing, reason)}
+          onClose={() => setDisputing(null)}
+        />
+      )}
+    </section>
+  );
 }

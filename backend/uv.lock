@@ -211,6 +211,7 @@ dependencies = [
     { name = "djangorestframework-simplejwt" },
     { name = "google-genai" },
     { name = "gunicorn" },
+    { name = "intasend-python" },
     { name = "psycopg2-binary" },
     { name = "pyjwt" },
     { name = "python-dotenv" },
@@ -233,6 +234,7 @@ requires-dist = [
     { name = "djangorestframework-simplejwt" },
     { name = "google-genai", specifier = ">=2.12.1" },
     { name = "gunicorn", specifier = ">=26.2.0" },
+    { name = "intasend-python", specifier = "==1.1.2" },
     { name = "psycopg2-binary", specifier = ">=2.9.12" },
     { name = "pyjwt", specifier = ">=2.13.0" },
     { name = "python-dotenv" },
@@ -484,6 +486,17 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/cd/63/9496c57188a2ee585e0f1db071d75089a11e98aa86eb99d9d7618fc1edce/idna-3.18.tar.gz", hash = "sha256:ffb385a7e039654cef1ab9ef32c6fafe283c0c0467bba1d9029738ce4a14a848", size = 196711, upload-time = "2026-06-02T14:34:07.794Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1e/5e/d4e9f1a599fb8e573b7b87160658329fbf28d19eac2718f51fc3def3aa5a/idna-3.18-py3-none-any.whl", hash = "sha256:7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2", size = 65455, upload-time = "2026-06-02T14:34:06.319Z" },
+]
+
+[[package]]
+name = "intasend-python"
+version = "1.1.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/98/8d/10f49cf7b25573d5da778e906cbf42bd9e20a464c75e7e6c80390b2c741e/intasend_python-1.1.2-py3-none-any.whl", hash = "sha256:d95f2d02b5abdef80519831aa874b233f85eca4c11b21627ff478fb65e464220", size = 7462, upload-time = "2024-08-06T01:34:13.254Z" },
 ]
 
 [[package]]

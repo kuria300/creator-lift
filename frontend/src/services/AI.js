@@ -34,3 +34,9 @@ export const fetchHistory = async (conversation_id) => {
         throw err
     }
 }
+// homepage assistant for visitors who aren't signed in; the server allows a couple of replies per visitor
+export const guestAI = async (message, turnstile_token) => {
+    // withCredentials: the server keeps this browser's count and history under a signed guest_id cookie
+    const res = await axios.post(`${BASE}/chat/guest`, { message, turnstile_token }, { withCredentials: true })
+    return res.data  // { reply, remaining }
+}

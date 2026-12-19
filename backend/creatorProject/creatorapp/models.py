@@ -4,6 +4,7 @@ from django.contrib.auth.models import AbstractUser, AbstractBaseUser, Permissio
 from .managers import customUserManager
 from django.utils.translation import gettext_lazy as _
 from django.contrib.postgres.functions import RandomUUID 
+from django.db.models.functions import Lower
 
 
 # Create your models here.    
@@ -12,6 +13,10 @@ from django.contrib.postgres.functions import RandomUUID
 class customUsersData(AbstractBaseUser, PermissionsMixin):
     class Meta:
         db_table='usersdata'
+        constraints = [
+            # Wanjiku and wanjiku are the same person to a reader, so uniqueness ignores case
+            models.UniqueConstraint(Lower('username'), name='unique_username_ci'),
+        ]
 
     id =models.UUIDField(primary_key=True, default=RandomUUID(), editable=False)
 
@@ -40,6 +45,8 @@ class Profiles(models.Model):
     tiktok_url    = models.TextField(blank=True, null=True)
     instagram_url = models.TextField(blank=True, null=True)
     youtube_url   = models.TextField(blank=True, null=True)
+    # Safaricom format 2547XXXXXXXX / 2541XXXXXXXX: where creator payouts (and brand refunds) are sent
+    mpesa_phone   = models.CharField(max_length=12, blank=True, null=True)
     updated_at    = models.DateTimeField(auto_now=True)
     created_at    = models.DateTimeField(auto_now_add=True)
  
@@ -189,7 +196,13 @@ class Requests(models.Model):
     title        = models.CharField(max_length=255)
     description  = models.TextField(blank=True, null=True)
     amount       = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
-    platform     = models.CharField(max_length=50, blank=True, null=True)
+    # must match the request_platform enum in Postgres
+    PLATFORM_CHOICES = (
+        ('instagram', 'Instagram'),
+        ('tiktok',    'TikTok'),
+        ('youtube',   'YouTube'),
+    )
+    platform     = models.CharField(max_length=50, choices=PLATFORM_CHOICES, blank=True, null=True)
     deadline     = models.DateField(blank=True, null=True)
     status       = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
     content_type = models.TextField(blank=True, null=True)
@@ -267,6 +280,139 @@ class Deals(models.Model):
  
     def __str__(self):
         return f'Deal={self.id} status={self.status}'
+
+
+class DealDeliverable(models.Model):
+    """
+    proof of work a creator attaches to a deal: a link (a posted reel, a Drive folder...) or a file uploaded to
+    MinIO (video/image/pdf). Brands see them on the deal; the first one moves the deal's progress to "delivered".
+    """
+    KIND_CHOICES = (
+        ('link', 'Link'),
+        ('file', 'File'),
+    )
+
+    id          = models.UUIDField(primary_key=True, db_default=RandomUUID(), editable=False)
+    deal        = models.ForeignKey(Deals, on_delete=models.CASCADE, related_name='deliverables')
+    kind        = models.CharField(max_length=10, choices=KIND_CHOICES)
+    url         = models.URLField(max_length=1000)
+    file_type   = models.CharField(max_length=100, blank=True, null=True)  # files only, checked against storage
+    file_size   = models.BigIntegerField(blank=True, null=True)            # bytes, files only
+    note        = models.CharField(max_length=500, blank=True, null=True)
+    created_at  = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed  = True
+        db_table = 'deal_deliverables'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Deliverable={self.id} deal={self.deal_id} kind={self.kind}'
+
+
+class Escrow(models.Model):
+    """
+    The locked box for one deal. Money sits in the platform's IntaSend account; this row is the
+    ledger saying how much of it belongs to which deal and what state it is in.
+    pending -> funded -> released | refunded  (only these moves are legal, see payments/escrow_service.py)
+    """
+    STATUS_CHOICES = (
+        ('pending',  'Pending'),   # created, waiting for the brand's M-Pesa payment to be confirmed
+        ('funded',   'Funded'),    # IntaSend webhook confirmed the money arrived
+        ('released', 'Released'),  # creator paid (92%), platform kept the fee (8%)
+        ('refunded', 'Refunded'),  # brand paid back in full
+    )
+
+    id                 = models.UUIDField(primary_key=True, db_default=RandomUUID(), editable=False)
+    deal               = models.OneToOneField(Deals, on_delete=models.RESTRICT, related_name='escrow')
+    # null in ledger mode (one platform wallet); kept so per-deal wallets can be switched on later
+    intasend_wallet_id = models.CharField(max_length=64, blank=True, null=True)
+    amount             = models.DecimalField(max_digits=10, decimal_places=2)
+    fee                = models.DecimalField(max_digits=10, decimal_places=2)
+    creator_amount     = models.DecimalField(max_digits=10, decimal_places=2)
+    currency           = models.CharField(max_length=3, default='KES')
+    status             = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    brand_phone        = models.CharField(max_length=12, blank=True, null=True)  # phone that paid, used for refunds
+    funded_at          = models.DateTimeField(blank=True, null=True)
+    closed_at          = models.DateTimeField(blank=True, null=True)  # released or refunded
+    created_at         = models.DateTimeField(auto_now_add=True)
+    updated_at         = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed  = True
+        db_table = 'escrows'
+
+    def __str__(self):
+        return f'Escrow deal={self.deal_id} status={self.status}'
+
+
+class Payment(models.Model):
+    """ one row per money movement, with the raw IntaSend request/response kept for audits """
+    KIND_CHOICES = (
+        ('collection', 'Collection'),  # brand -> platform (STK push)
+        ('payout',     'Payout'),      # platform -> creator (B2C)
+        ('refund',     'Refund'),      # platform -> brand (B2C)
+        ('fee',        'Fee'),         # platform's 8%, a ledger entry only: the money never leaves the account
+    )
+    STATUS_CHOICES = (
+        ('pending',    'Pending'),
+        ('processing', 'Processing'),
+        ('completed',  'Completed'),
+        ('failed',     'Failed'),
+    )
+
+    id                  = models.UUIDField(primary_key=True, db_default=RandomUUID(), editable=False)
+    escrow              = models.ForeignKey(Escrow, on_delete=models.RESTRICT, related_name='payments')
+    kind                = models.CharField(max_length=20, choices=KIND_CHOICES)
+    amount              = models.DecimalField(max_digits=10, decimal_places=2)
+    phone               = models.CharField(max_length=12, blank=True, null=True)
+    intasend_invoice_id = models.CharField(max_length=64, blank=True, null=True, db_index=True)  # collections
+    tracking_id         = models.CharField(max_length=64, blank=True, null=True, db_index=True)  # payouts/refunds
+    status              = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    # e.g. "payout:<escrow id>": the database refuses a second row with the same key, so a payout can never run twice
+    idempotency_key     = models.CharField(max_length=120, unique=True)
+    failed_reason       = models.TextField(blank=True, null=True)
+    raw_response        = models.JSONField(default=dict, blank=True)
+    created_at          = models.DateTimeField(auto_now_add=True)
+    updated_at          = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed  = True
+        db_table = 'payments'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Payment {self.kind} {self.amount} status={self.status}'
+
+
+class Dispute(models.Model):
+    STATUS_CHOICES = (
+        ('open',             'Open'),
+        ('resolved_release', 'Resolved: paid creator'),
+        ('resolved_refund',  'Resolved: refunded brand'),
+    )
+
+    id          = models.UUIDField(primary_key=True, db_default=RandomUUID(), editable=False)
+    deal        = models.ForeignKey(Deals, on_delete=models.RESTRICT, related_name='disputes')
+    opened_by   = models.ForeignKey(customUsersData, on_delete=models.RESTRICT, related_name='disputes_opened')
+    reason      = models.TextField()
+    status      = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
+    resolved_by = models.ForeignKey(customUsersData, on_delete=models.RESTRICT, null=True, blank=True, related_name='disputes_resolved')
+    admin_note  = models.TextField(blank=True, null=True)
+    created_at  = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        managed  = True
+        db_table = 'disputes'
+        ordering = ['-created_at']
+        constraints = [
+            # a deal can have old resolved disputes, but only one open at a time
+            models.UniqueConstraint(fields=['deal'], condition=models.Q(status='open'), name='one_open_dispute_per_deal'),
+        ]
+
+    def __str__(self):
+        return f'Dispute deal={self.deal_id} status={self.status}'
  
  
  
@@ -318,6 +464,9 @@ class Notifications(models.Model):
         ('deal_completed',    'Deal Completed'),
         ('new_message',       'New Message'),
         ('new_offer',         'New Offer'),
+        ('new_matched_request', 'New Matched Request'),
+        ('payment_received',  'Payment Received'),
+        ('deliverable_submitted', 'Deliverable Submitted'),
     )
  
     id         = models.UUIDField(primary_key=True, db_default=RandomUUID(), editable=False)
@@ -405,3 +554,35 @@ class AIMessage(models.Model):
     def __str__(self):
         return f'AIMessage={self.id} role={self.role} conversation={self.conversation_id}'
  
+
+class NotificationPreference(models.Model):
+    """
+    per-user toggles from Settings > Notifications. No row = defaults (the same values the UI starts with).
+    new_message is enforced by upsert_message_notification; new_matched_request, deal_status_update and
+    payment_received by NotificationService. weekly_digest and product_updates are stored only (no email sender yet).
+    """
+    id                   = models.UUIDField(primary_key=True, db_default=RandomUUID(), editable=False)
+    user                 = models.OneToOneField(customUsersData, on_delete=models.CASCADE, related_name='notification_preference')
+    new_matched_request  = models.BooleanField(default=True)
+    new_message          = models.BooleanField(default=True)
+    deal_status_update   = models.BooleanField(default=True)
+    payment_received     = models.BooleanField(default=False)
+    weekly_digest        = models.BooleanField(default=False)
+    product_updates      = models.BooleanField(default=False)
+    created_at           = models.DateTimeField(auto_now_add=True)
+    updated_at           = models.DateTimeField(auto_now=True)
+
+    TOGGLE_FIELDS = ('new_matched_request', 'new_message', 'deal_status_update', 'payment_received', 'weekly_digest', 'product_updates')
+
+    class Meta:
+        managed  = True
+        db_table = 'notification_preferences'
+
+    def __str__(self):
+        return f'NotificationPreference user={self.user_id}'
+
+    @classmethod
+    def wants(cls, user_id, field):
+        """True when the user has not turned this notification off (no row = the field's default)."""
+        value = cls.objects.filter(user_id=user_id).values_list(field, flat=True).first()
+        return cls._meta.get_field(field).default if value is None else value

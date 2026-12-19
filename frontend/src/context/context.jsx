@@ -32,12 +32,18 @@ const AuthProvider=({children})=>{
         setUser(data)
         setRole(data?.role ?? null)
         if (data) localStorage.setItem('user', JSON.stringify(data))
-        else localStorage.removeItem('user')
+        else {
+            localStorage.removeItem('user')
+            // the AI conversation belongs to this user; leaving it would make the next account send a chat_id it doesn't own
+            localStorage.removeItem('chat_id')
+        }
     }
 
     // toggle sidebar
     const [isOpen, setIsopen] = useState(true)
     const togglesidebar = () => setIsopen(prev => !prev)
+    // phones only: the sidebar is hidden and slides over the page when the navbar menu button is tapped
+    const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
     const redirect_url=import.meta.env.VITE_REDIRECT_URL
 
@@ -101,7 +107,8 @@ const AuthProvider=({children})=>{
          }
          
         }catch(error){
-            const errMsg  = error.response?.data.role
+            // field errors come back under details since the API uses the standard error shape
+            const errMsg  = error.response?.data?.details?.role
             // console.error('2', errMsg)
             if(errMsg){
               toast.error('Please register first!.')
@@ -170,7 +177,7 @@ const AuthProvider=({children})=>{
     }
 
     return (
-     <AuthContext.Provider value={{ user, LoginG, Logout, isOpen,loading, togglesidebar, updateState, googleLoading, processed, role, openAi, toggleAiState, updateAvatar, avatarUrl, setAvater: updateAvatar}}>
+     <AuthContext.Provider value={{ user, LoginG, Logout, isOpen,loading, togglesidebar, mobileNavOpen, setMobileNavOpen, updateState, googleLoading, processed, role, openAi, toggleAiState, updateAvatar, avatarUrl, setAvater: updateAvatar}}>
       {children}
     </AuthContext.Provider>
     )

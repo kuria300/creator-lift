@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 """
 import os
 from pathlib import Path
+from decimal import Decimal
 from dotenv import load_dotenv
 from django.core.exceptions import ImproperlyConfigured
 from datetime import timedelta
@@ -63,6 +64,13 @@ if not JWT_SECRET_KEY or len(JWT_SECRET_KEY.encode()) < 32:
 # set EMAIL_BACKEND + EMAIL_HOST/PORT/HOST_USER/HOST_PASSWORD in .env to send real mail over SMTP
 EMAIL_BACKEND=os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
 DEFAULT_FROM_EMAIL=os.getenv('DEFAULT_FROM_EMAIL', 'Creator Lift <no-reply@creatorlift.local>')
+# homepage assistant for visitors who aren't signed in (see GuestChatView)
+GUEST_CHAT_LIMIT=int(os.getenv('GUEST_CHAT_LIMIT', '2'))                  # replies per browser per day (signed cookie)
+GUEST_CHAT_IP_LIMIT=int(os.getenv('GUEST_CHAT_IP_LIMIT', '25'))           # backup: replies per IP per day, loose for shared mobile IPs
+GUEST_CHAT_GLOBAL_LIMIT=int(os.getenv('GUEST_CHAT_GLOBAL_LIMIT', '2000')) # safety net: replies for all guests together per day
+GUEST_CHAT_MAX_TOKENS=int(os.getenv('GUEST_CHAT_MAX_TOKENS', '1024'))     # hard cap on each reply's length
+TRUSTED_IP_HEADER=os.getenv('TRUSTED_IP_HEADER', 'HTTP_X_REAL_IP')        # header our nginx sets; never X-Forwarded-For from the client
+SUPPORT_EMAIL=os.getenv('SUPPORT_EMAIL', 'support@creatorlift.local')  # inbox the public contact form sends to
 FRONTEND_URL=os.getenv('FRONTEND_URL', 'http://localhost:5173')  # where the reset link in the email points
 PASSWORD_RESET_TIMEOUT=60 * 60  # reset links expire after 1 hour (Django's default is 3 days)
 GEMINI_API_KEY=os.getenv('GEMINI_API_KEY')
@@ -74,6 +82,18 @@ MINIO_BUCKET= os.getenv('MINIO_BUCKET')
 MINIO_PUBLIC_URL = os.getenv('MINIO_PUBLIC_URL')
 MINIO_SIGN_URL = os.getenv("MINIO_SIGN_URL")
 TURNSTILE_SECRET_KEY=os.getenv('TURNSTILE_SECRET_KEY')
+
+# IntaSend escrow. Sandbox only until KYC is done: INTASEND_TEST=True talks to sandbox.intasend.com (fake money).
+# Live mode needs BOTH INTASEND_TEST=False and INTASEND_ALLOW_LIVE=True, so a typo in one variable can't move real money.
+INTASEND_PUBLISHABLE_KEY=os.getenv('INTASEND_PUBLISHABLE_KEY')
+INTASEND_SECRET_KEY=os.getenv('INTASEND_SECRET_KEY')
+INTASEND_TEST=os.getenv('INTASEND_TEST', 'True').lower() != 'false'
+INTASEND_ALLOW_LIVE=os.getenv('INTASEND_ALLOW_LIVE', 'False').lower() == 'true'
+INTASEND_WEBHOOK_CHALLENGE=os.getenv('INTASEND_WEBHOOK_CHALLENGE')
+INTASEND_CALLBACK_URL=os.getenv('INTASEND_CALLBACK_URL')        # public URL of /api/payments/intasend/webhook/, sent with payouts
+INTASEND_ESCROW_WALLET_ID=os.getenv('INTASEND_ESCROW_WALLET_ID') or None  # optional working wallet; empty = main settlement account
+INTASEND_TIMEOUT_SECONDS=int(os.getenv('INTASEND_TIMEOUT_SECONDS', '30'))
+PLATFORM_FEE_RATE=Decimal(os.getenv('PLATFORM_FEE_RATE', '0.08'))
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -149,10 +169,13 @@ REST_FRAMEWORK={
     ),
 
     'EXCEPTION_HANDLER': 'creatorapp.utils.custom_exception_handler',
+    # throttles identify a client by the last X-Forwarded-For entry, the one our single nginx added,
+    # so a client can't dodge rate limits by sending its own X-Forwarded-For
+    'NUM_PROXIES': 1,
     # a custom exception handler all error spass through to shape the eroor object 
 
     # define what chat_begin is
-    "DEFAULT_THROTTLE_RATES": { "start_chat": "30/hour", "proposal_accept": "30/hour", "proposal_create": "30/hour", "password_forgot": "5/hour", "chat_messages": "30/hour" }
+    "DEFAULT_THROTTLE_RATES": { "start_chat": "30/hour", "proposal_accept": "30/hour", "proposal_create": "30/hour", "password_forgot": "5/hour", "chat_messages": "30/hour", "payment_fund": "10/hour", "dispute_open": "10/hour", "contact": "5/hour", "username_check": "60/minute" }
 }
 
 # DjangoModelPermissionsOrAnonReadOnly- get allowed without auth but post put del not
@@ -209,7 +232,7 @@ CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [{"address": "redis://127.0.0.1:6379", "socket_timeout": 60}],
+            "hosts": [{"address": "redis://127.0.0.1:6379", "socket_timeout": 60, "socket_keepalive": True, "health_check_interval": 30,}],
         },
     }
 }

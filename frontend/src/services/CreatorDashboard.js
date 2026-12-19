@@ -84,3 +84,9 @@ export const ProfileUpdatePaasword = async(payload)=>{
 
  }
 }
+
+// the logged-in creator's whole portfolio (dashboard only returns the latest 5)
+export const fetchMyWorks = async () => {
+    const res = await axios.get(`${BASE}/works/mine/`, { withCredentials: true })
+    return res.data.works
+}

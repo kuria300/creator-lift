@@ -10,6 +10,14 @@ export const CONTENT_TYPES = [
 ]
 const contentTypeValues = CONTENT_TYPES.map((type) => type.value)
 
+// same values as Requests.PLATFORM_CHOICES (and the request_platform enum in Postgres)
+export const PLATFORMS = [
+  { value: 'instagram', label: 'Instagram' },
+  { value: 'tiktok', label: 'TikTok' },
+  { value: 'youtube', label: 'YouTube' },
+]
+const platformValues = PLATFORMS.map((platform) => platform.value)
+
 export const MAX_TAGS = 5
 
 const tags = z
@@ -39,7 +47,7 @@ export const RequestSchema = z.object({
   title: z.string().trim().min(3, { message: "Title must be at least 3 characters" }).max(255),
   description: z.string().trim().max(2000, { message: "Description must be 2000 characters or less" }),
   amount,
-  platform: z.string().trim().max(50, { message: "Platform must be 50 characters or less" }),
+  platform: z.union([z.enum(platformValues), z.literal('')]),
   deadline: z
     .string()
     // compare as YYYY-MM-DD strings in local time, the same way the date input gives it
