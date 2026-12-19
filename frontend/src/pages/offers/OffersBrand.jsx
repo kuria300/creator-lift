@@ -28,6 +28,7 @@ const OffersBrand = () => {
   const [active, setActive]=useState(() => searchParams.get('tab') === 'requests' ? 'My Requests' : 'Browse Offers')
   const [check, setCheck]=useState('All')
   const [page, setPage]=useState(1)
+  const [search, setSearch]=useState('')
 
   const [allOffers, setAllOffers]= useState([])
   const [myRequests, setMyRequests]= useState(null) // null = not loaded yet (the table shows a loader)
@@ -71,7 +72,10 @@ const OffersBrand = () => {
   }, [active, user, requestsVersion])  // re-runs when the tab opens or a request is posted
 
 const byType = (item) => check === 'All' || item.content_type?.toLowerCase() === check.toLowerCase()
+const needle = search.trim().toLowerCase()
 const chooseOffers = allOffers.filter(byType)
+  // search box: matches title, description, creator name and tags (case-insensitive)
+  .filter((offer) => !needle || [offer.title, offer.description, offer.creator_username, ...(offer.tags ?? [])].some((v) => (v ?? '').toLowerCase().includes(needle)))
 // 9 offers per page; clamp so a filter that shrinks the list never leaves us on an empty page
 const offerPages = Math.max(1, Math.ceil(chooseOffers.length / OFFERS_PAGE_SIZE))
 const offerPage = Math.min(page, offerPages)
@@ -128,7 +132,10 @@ if (loading || offerLoading) return (
             <div className='relative flex-1 max-w-sm'>
              <Search className='w-4 h-4 absolute left-3 top-3 text-gray-400'/>
              <input 
-             type='text'
+             type='search'
+             value={search}
+             onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+             aria-label="Search offers"
              placeholder='Search Offers...'
              className='w-full pl-9 pr-4 py-2.5 bg-white border border-gray-200 rounded-xl text-sm outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-50 transition-all'
              />
@@ -159,7 +166,7 @@ if (loading || offerLoading) return (
           ) : (
             chooseOffers.length === 0 ? (
              <div className="text-center py-16">
-              <p className="text-gray-400 text-sm">No offers found.</p>
+              <p className="text-gray-400 text-sm">{needle ? `No offers match "${search.trim()}".` : 'No offers found.'}</p>
           </div>
             //  fields =['id', 'title', 'description', 'amount', 'delivery_days', 'status', 'image_url', 'tags', 'creator_username']
             ) : (
